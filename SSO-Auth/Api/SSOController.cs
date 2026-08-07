@@ -106,12 +106,7 @@ public class SSOController : ControllerBase
         [FromRoute] string provider,
         [FromQuery] string state)
     {
-        OidConfig config;
-        try
-        {
-            config = SSOPlugin.Instance.Configuration.OidConfigs[provider];
-        }
-        catch (KeyNotFoundException)
+        if (!TryGetProviderConfig(provider, out var config))
         {
             return BadRequest("No matching provider found");
         }
@@ -362,14 +357,9 @@ public class SSOController : ControllerBase
     public async Task<ActionResult> OidChallenge(string provider, [FromQuery] bool isLinking = false)
     {
         Invalidate();
-        OidConfig config;
-        try
+        if (!TryGetProviderConfig(provider, out var config))
         {
-            config = SSOPlugin.Instance.Configuration.OidConfigs[provider];
-        }
-        catch (KeyNotFoundException)
-        {
-            throw new ArgumentException("Provider does not exist");
+            return BadRequest("Provider does not exist");
         }
 
         if (config.Enabled)
@@ -423,7 +413,7 @@ public class SSOController : ControllerBase
             return Redirect(state.StartUrl);
         }
 
-        throw new ArgumentException("Provider does not exist");
+        return BadRequest("Provider does not exist");
     }
 
     /// <summary>
@@ -496,12 +486,7 @@ public class SSOController : ControllerBase
     [Produces(MediaTypeNames.Application.Json)]
     public async Task<ActionResult> OidAuth(string provider, [FromBody] AuthResponse response)
     {
-        OidConfig config;
-        try
-        {
-            config = SSOPlugin.Instance.Configuration.OidConfigs[provider];
-        }
-        catch (KeyNotFoundException)
+        if (!TryGetProviderConfig(provider, out var config))
         {
             return BadRequest("No matching provider found");
         }
@@ -550,16 +535,14 @@ public class SSOController : ControllerBase
         return Ok();
     }
 
-    private SerializableDictionary<string, Guid> GetCanonicalLinks(string provider)
+    private static SerializableDictionary<string, Guid> GetCanonicalLinks(string provider)
     {
-        var links = SSOPlugin.Instance.Configuration.OidConfigs[provider].CanonicalLinks;
-
-        if (links == null)
+        if (!TryGetProviderConfig(provider, out var config) || config.CanonicalLinks == null)
         {
-            links = new SerializableDictionary<string, Guid>();
+            return new SerializableDictionary<string, Guid>();
         }
 
-        return links;
+        return config.CanonicalLinks;
     }
 
     private async Task<Guid> CreateCanonicalLinkAndUserIfNotExist(string provider, string canonicalName)
@@ -737,12 +720,7 @@ public class SSOController : ControllerBase
     [Produces(MediaTypeNames.Application.Json)]
     private ActionResult OidLink(string provider, Guid jellyfinUserId, AuthResponse response)
     {
-        OidConfig config;
-        try
-        {
-            config = SSOPlugin.Instance.Configuration.OidConfigs[provider];
-        }
-        catch (KeyNotFoundException)
+        if (!TryGetProviderConfig(provider, out _))
         {
             return BadRequest("No matching provider found");
         }
@@ -759,16 +737,12 @@ public class SSOController : ControllerBase
 
     private ActionResult CreateCanonicalLink(string provider, [FromRoute] Guid jellyfinUserId, string providerUserId)
     {
-        SerializableDictionary<string, Guid> links = null;
-        try
-        {
-            links = GetCanonicalLinks(provider);
-        }
-        catch (KeyNotFoundException)
+        if (!TryGetProviderConfig(provider, out _))
         {
             return BadRequest("No matching provider found");
         }
 
+        var links = GetCanonicalLinks(provider);
         links[providerUserId] = jellyfinUserId;
         UpdateCanonicalLinkConfig(links, provider);
 
@@ -899,6 +873,11 @@ public class SSOController : ControllerBase
         }
 
         return await _sessionManager.AuthenticateDirect(authRequest).ConfigureAwait(false);
+    }
+
+    private static bool TryGetProviderConfig(string provider, out OidConfig config)
+    {
+        return SSOPlugin.Instance.Configuration.OidConfigs.TryGetValue(provider, out config);
     }
 
     private static string BuildUserAgent()
