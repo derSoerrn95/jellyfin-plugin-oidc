@@ -11,20 +11,17 @@ const ssoConfigurationPage = {
     ssoConfigurationPage.populateFolders(folder_container);
   },
   populateProviders: (page, providers) => {
+    const selector = page.querySelector("#selectProvider");
+
     // Clear providers in case there are out of date ones
-    page
-      .querySelector("#selectProvider")
-      .querySelectorAll("option")
-      .forEach((option) => {
-        option.remove();
-      });
+    selector.querySelectorAll("option").forEach((option) => {
+      option.remove();
+    });
 
     // Add providers as options for the selector
 
     Object.keys(providers).forEach((provider_name) => {
-      var choice = new Option(provider_name, provider_name);
-
-      page.querySelector("#selectProvider").appendChild(choice);
+      selector.appendChild(new Option(provider_name, provider_name));
     });
   },
   populateEnabledFolders: (folder_list, container) => {
@@ -138,17 +135,17 @@ const ssoConfigurationPage = {
   },
   serializeRoleMappings: (container) => {
     var out = [];
-    const roles = [
-      ...container.querySelectorAll(".sso-role-mapping-container"),
-    ].forEach((elem) => {
-      const role = elem.querySelector(".sso-role-mapping-name").value;
-      const checklist = elem.querySelector(".sso-folder-list");
+    [...container.querySelectorAll(".sso-role-mapping-container")].forEach(
+      (elem) => {
+        const role = elem.querySelector(".sso-role-mapping-name").value;
+        const checklist = elem.querySelector(".sso-folder-list");
 
-      out.push({
-        Role: role,
-        Folders: ssoConfigurationPage.serializeEnabledFolders(checklist),
-      });
-    });
+        out.push({
+          Role: role,
+          Folders: ssoConfigurationPage.serializeEnabledFolders(checklist),
+        });
+      },
+    );
 
     return out;
   },
