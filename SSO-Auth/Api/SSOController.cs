@@ -58,6 +58,9 @@ public class SSOController : ControllerBase
     // change for the lifetime of the process.
     private static readonly string PluginUserAgent = BuildUserAgent();
 
+    // Splits a role claim path on any "." not preceded by a "\".
+    private static readonly Regex RoleClaimSeparator = new Regex(@"(?<!\\)\.", RegexOptions.Compiled);
+
     /// <summary>
     /// Initializes a new instance of the <see cref="SSOController"/> class.
     /// </summary>
@@ -155,9 +158,27 @@ public class SSOController : ControllerBase
                     (s, claim) => s.Contains($"@{{{claim.Type}}}") ? s.Replace($"@{{{claim.Type}}}", claim.Value) : s);
             }
 
+            var usernameClaim = config.DefaultUsernameClaim?.Trim() ?? "preferred_username";
+
+            // Role processing
+            // The regex matches any "." not preceded by a "\": a.b.c will be split into a, b, and c, but a.b\.c will be split into a, b.c (after processing the escaped dots)
+            // We have to first process the RoleClaim string. It does not depend on the claim
+            // being inspected, so it is resolved once rather than per claim.
+            string[] segments = Array.Empty<string>();
+            if (!string.IsNullOrEmpty(config.RoleClaim))
+            {
+                segments = RoleClaimSeparator.Split(config.RoleClaim.Trim());
+
+                // Now we make sure that any escaped "."s ("\.") are replaced with "."
+                for (int i = 0; i < segments.Length; i++)
+                {
+                    segments[i] = segments[i].Replace("\\.", ".", StringComparison.Ordinal);
+                }
+            }
+
             foreach (var claim in result.User.Claims)
             {
-                if (claim.Type == (config.DefaultUsernameClaim?.Trim() ?? "preferred_username"))
+                if (claim.Type == usernameClaim)
                 {
                     timedState.Username = claim.Value;
                     if (config.Roles == null || config.Roles.Length == 0)
@@ -166,16 +187,8 @@ public class SSOController : ControllerBase
                     }
                 }
 
-                // Role processing
-                // The regex matches any "." not preceded by a "\": a.b.c will be split into a, b, and c, but a.b\.c will be split into a, b.c (after processing the escaped dots)
-                // We have to first process the RoleClaim string
-                string[] segments = string.IsNullOrEmpty(config.RoleClaim) ? Array.Empty<string>() : Regex.Split(config.RoleClaim.Trim(), "(?<!\\\\)\\.");
-
-                if (segments.Any())
+                if (segments.Length > 0)
                 {
-                    // Now we make sure that any escaped "."s ("\.") are replaced with "."
-                    segments = segments.Select(i => i.Replace("\\.", ".")).ToArray();
-
                     if (claim.Type == segments[0])
                     {
                         List<string> roles;
@@ -227,35 +240,23 @@ public class SSOController : ControllerBase
                         foreach (string role in roles)
                         {
                             // Check if allowed to login based on roles
-                            if (config.Roles != null && config.Roles.Any())
+                            if (ContainsRole(config.Roles, role))
                             {
-                                foreach (string validRoles in config.Roles)
-                                {
-                                    if (role.Equals(validRoles))
-                                    {
-                                        timedState.Valid = true;
-                                    }
-                                }
+                                timedState.Valid = true;
                             }
 
                             // Check if admin based on roles
-                            if (config.AdminRoles != null && config.AdminRoles.Any())
+                            if (ContainsRole(config.AdminRoles, role))
                             {
-                                foreach (string validAdminRoles in config.AdminRoles)
-                                {
-                                    if (role.Equals(validAdminRoles))
-                                    {
-                                        timedState.Admin = true;
-                                    }
-                                }
+                                timedState.Admin = true;
                             }
 
                             // Get allowed folders from roles
-                            if (config.EnableFolderRoles)
+                            if (config.EnableFolderRoles && config.FolderRoleMapping != null)
                             {
                                 foreach (FolderRoleMap folderRoleMap in config.FolderRoleMapping)
                                 {
-                                    if (role.Equals(folderRoleMap.Role?.Trim()))
+                                    if (role.Equals(folderRoleMap.Role?.Trim(), StringComparison.Ordinal))
                                     {
                                         timedState.Folders.AddRange(folderRoleMap.Folders);
                                     }
@@ -265,27 +266,15 @@ public class SSOController : ControllerBase
                             if (config.EnableLiveTvRoles)
                             {
                                 // Check if allowed Live TV based on roles
-                                if (config.LiveTvRoles != null && config.LiveTvRoles.Any())
+                                if (ContainsRole(config.LiveTvRoles, role))
                                 {
-                                    foreach (string validLiveTvRoles in config.LiveTvRoles)
-                                    {
-                                        if (role.Equals(validLiveTvRoles))
-                                        {
-                                            timedState.EnableLiveTv = true;
-                                        }
-                                    }
+                                    timedState.EnableLiveTv = true;
                                 }
 
                                 // Check if allowed Live TV management based on roles
-                                if (config.LiveTvManagementRoles != null && config.LiveTvManagementRoles.Any())
+                                if (ContainsRole(config.LiveTvManagementRoles, role))
                                 {
-                                    foreach (string validLiveTvManagementRoles in config.LiveTvManagementRoles)
-                                    {
-                                        if (role.Equals(validLiveTvManagementRoles))
-                                        {
-                                            timedState.EnableLiveTvManagement = true;
-                                        }
-                                    }
+                                    timedState.EnableLiveTvManagement = true;
                                 }
                             }
                         }
@@ -866,6 +855,11 @@ public class SSOController : ControllerBase
         options.Policy.Discovery.ValidateIssuerName = !config.DoNotValidateIssuerName;
 
         return new OidcClient(options);
+    }
+
+    private static bool ContainsRole(string[] configuredRoles, string role)
+    {
+        return configuredRoles != null && Array.IndexOf(configuredRoles, role) >= 0;
     }
 
     private static bool TryGetProviderConfig(string provider, out OidConfig config)
