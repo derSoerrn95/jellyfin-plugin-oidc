@@ -95,15 +95,38 @@ const sleep = (milliseconds) => {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 };
 
+const CREDENTIALS_TIMEOUT_MS = 15000;
+
+function credentialsReady() {
+  if (localStorage.getItem("_deviceId2") == null) {
+    return false;
+  }
+
+  const raw = localStorage.getItem("jellyfin_credentials");
+  if (raw == null) {
+    return false;
+  }
+
+  // Malformed or half-written credentials read as "not ready yet" rather than
+  // throwing out of the polling loop.
+  try {
+    return JSON.parse(raw)?.Servers?.[0]?.Id != null;
+  } catch {
+    return false;
+  }
+}
+
 async function awaitLocalStorage() {
-  while (
-    localStorage.getItem("_deviceId2") == null ||
-    localStorage.getItem("jellyfin_credentials") == null ||
-    JSON.parse(localStorage.getItem("jellyfin_credentials"))["Servers"][0][
-      "Id"
-    ] == null
-  ) {
+  const deadline = Date.now() + CREDENTIALS_TIMEOUT_MS;
+
+  while (!credentialsReady()) {
     // If localStorage isn't initialized yet, try again.
+    if (Date.now() > deadline) {
+      throw new Error(
+        "Timed out waiting for Jellyfin credentials in localStorage. Sign in to Jellyfin first, then reload this page.",
+      );
+    }
+
     await sleep(100);
   }
 }
@@ -124,6 +147,12 @@ var capabilities = {};
 const current_server = credentials
   .credentials()
   .Servers.find((e) => e.LocalAddress == server || e.ManualAddress == server);
+
+if (!current_server) {
+  throw new Error(
+    `No stored Jellyfin credentials match the server address ${server}.`,
+  );
+}
 
 var localApiClient = new jellyfinApiclient.ApiClient(
   server,

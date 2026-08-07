@@ -25,7 +25,7 @@ public static class WebResponse
   }
 </style>
 </head><body>
-<p>Logging in...</p>
+<p id='status'>Logging in...</p>
 <noscript>Please enable Javascript to complete the login</noscript>
 <script>
 
@@ -406,6 +406,47 @@ const sleep = (milliseconds) => {
     return new Promise(resolve => setTimeout(resolve, milliseconds))
 }
 
+const CREDENTIALS_TIMEOUT_MS = 15000;
+
+function credentialsReady() {
+    if (localStorage.getItem('_deviceId2') == null) {
+        return false;
+    }
+
+    const raw = localStorage.getItem('jellyfin_credentials');
+    if (raw == null) {
+        return false;
+    }
+
+    // Malformed or half-written credentials read as 'not ready yet' rather than
+    // throwing out of the polling loop.
+    try {
+        return JSON.parse(raw)?.Servers?.[0]?.Id != null;
+    } catch (e) {
+        return false;
+    }
+}
+
+async function awaitCredentials() {
+    const deadline = Date.now() + CREDENTIALS_TIMEOUT_MS;
+
+    while (!credentialsReady()) {
+        // If localStorage isn't initialized yet, try again.
+        if (Date.now() > deadline) {
+            throw new Error('Timed out waiting for the Jellyfin web client to start up.');
+        }
+
+        await sleep(100);
+    }
+}
+
+function setStatus(message) {
+    const status = document.getElementById('status');
+    if (status) {
+        status.textContent = message;
+    }
+}
+
 ";
 
     /// <summary>
@@ -466,12 +507,8 @@ async function main() {
     document.getElementById('iframe-main').src = '" + punycodeBaseUrl + @"/web/index.html';
 
     var data = '" + data + @"';
-    while (localStorage.getItem(""_deviceId2"") == null ||
-        localStorage.getItem(""jellyfin_credentials"") == null ||
-        JSON.parse(localStorage.getItem(""jellyfin_credentials""))['Servers'][0]['Id'] == null) {
-        // If localStorage isn't initialized yet, try again.
-        await sleep(100);
-    }
+    await awaitCredentials();
+
     var deviceId = localStorage.getItem(""_deviceId2"");
     var appName = ""Jellyfin Web"";
     var appVersion = ""10.8.0"";
@@ -483,16 +520,20 @@ async function main() {
 
     var url = '" + punycodeBaseUrl + "/sso/OID/Auth/" + provider + @"';
 
-    let response = await new Promise(resolve => {
+    let response = await new Promise((resolve, reject) => {
        var xhr = new XMLHttpRequest();
        xhr.open('POST', url, true);
        xhr.setRequestHeader('Content-Type', 'application/json');
        xhr.setRequestHeader('Accept', 'application/json');
        xhr.onload = function(e) {
-         resolve(xhr.response);
+         if (xhr.status >= 200 && xhr.status < 300) {
+           resolve(xhr.response);
+         } else {
+           reject(new Error('The server rejected the login (HTTP ' + xhr.status + ').'));
+         }
        };
        xhr.onerror = function () {
-         resolve(undefined);
+         reject(new Error('Could not reach the server to complete the login.'));
        };
        xhr.send(JSON.stringify(request));
     })
@@ -509,7 +550,10 @@ async function main() {
 }
 
 document.addEventListener('DOMContentLoaded', function () {
-    main();
+    main().catch(function (e) {
+        console.error(e);
+        setStatus('Login failed: ' + e.message);
+    });
 });
 
 // https://stackoverflow.com/a/25435165
