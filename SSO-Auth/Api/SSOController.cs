@@ -757,7 +757,7 @@ public class SSOController : ControllerBase
             {
                 using var client = CreateHttpClient();
 
-                var avatarResponse = await client.GetAsync(avatarUrl);
+                using var avatarResponse = await client.GetAsync(avatarUrl).ConfigureAwait(false);
 
                 if (!avatarResponse.Content.Headers.TryGetValues("content-type", out var contentTypeList))
                 {
@@ -765,13 +765,13 @@ public class SSOController : ControllerBase
                 }
 
                 var contentType = contentTypeList.First();
-                if (!contentType.StartsWith("image"))
+                if (!contentType.StartsWith("image", StringComparison.OrdinalIgnoreCase))
                 {
                     throw new Exception("Content type of avatar URL is not an image, got :  " + contentType);
                 }
 
                 var extension = contentType.Split("/").Last();
-                var stream = await avatarResponse.Content.ReadAsStreamAsync();
+                using var stream = await avatarResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
 
                 if (user != null)
                 {
@@ -792,7 +792,7 @@ public class SSOController : ControllerBase
             }
             catch (Exception e)
             {
-                _logger.LogError(e.Message);
+                _logger.LogError(e, "Failed to set the profile image from {AvatarUrl}", avatarUrl);
             }
         }
 
