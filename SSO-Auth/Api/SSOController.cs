@@ -896,7 +896,7 @@ public class SSOController : ControllerBase
     {
         var assembly = Assembly.GetExecutingAssembly();
         var version = FileVersionInfo.GetVersionInfo(assembly.Location).FileVersion;
-        return $"Jellyfin-Plugin-OIDC-Auth +{version} (https://github.com/eddymoulton/jellyfin-plugin-oidc)";
+        return $"Jellyfin-Plugin-OIDC-Auth +{version} (https://github.com/derSoerrn95/jellyfin-plugin-oidc)";
     }
 
     private HttpClient CreateHttpClient()
