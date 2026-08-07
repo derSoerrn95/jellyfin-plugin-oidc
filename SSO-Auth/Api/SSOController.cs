@@ -505,22 +505,12 @@ public class SSOController : ControllerBase
 
     private async Task<Guid> CreateCanonicalLinkAndUserIfNotExist(string provider, string canonicalName)
     {
-        User user = null;
+        User user;
 
         // First try to get the user by its id in case it was already registered before
-        Guid userId = Guid.Empty;
-        try
+        if (!TryGetCanonicalLink(provider, canonicalName, out var userId) || userId == Guid.Empty)
         {
-            userId = GetCanonicalLink(provider, canonicalName);
-        }
-        catch (KeyNotFoundException)
-        {
-            userId = Guid.Empty;
-        }
-
-        // No userId found? Let's try and find the user by name instead
-        if (userId == Guid.Empty)
-        {
+            // No userId found? Let's try and find the user by name instead
             user = _userManager.GetUserByName(canonicalName);
         }
         else
@@ -551,17 +541,7 @@ public class SSOController : ControllerBase
             UpdateCanonicalLinkConfig(links, provider);
         }
 
-        userId = Guid.Empty;
-        try
-        {
-            userId = GetCanonicalLink(provider, canonicalName);
-        }
-        catch (KeyNotFoundException)
-        {
-            userId = Guid.Empty;
-        }
-
-        if (userId == Guid.Empty)
+        if (!TryGetCanonicalLink(provider, canonicalName, out userId) || userId == Guid.Empty)
         {
             _logger.LogInformation("SSO user link doesn't exist, creating...");
             userId = user.Id;
@@ -571,16 +551,9 @@ public class SSOController : ControllerBase
         return userId;
     }
 
-    private Guid GetCanonicalLink(string provider, string canonicalName)
+    private static bool TryGetCanonicalLink(string provider, string canonicalName, out Guid userId)
     {
-        SerializableDictionary<string, Guid> links = null;
-        Guid userId = Guid.Empty;
-
-        links = GetCanonicalLinks(provider);
-
-        userId = links[canonicalName];
-
-        return userId;
+        return GetCanonicalLinks(provider).TryGetValue(canonicalName, out userId);
     }
 
     /// <summary>
@@ -622,7 +595,10 @@ public class SSOController : ControllerBase
             return StatusCode(StatusCodes.Status403Forbidden, "Current user is not allowed to unlink SSO providers for user ID.");
         }
 
-        Guid linkedId = GetCanonicalLink(provider, canonicalName);
+        if (!TryGetCanonicalLink(provider, canonicalName, out var linkedId))
+        {
+            return NotFound("No link is registered for that canonical name.");
+        }
 
         if (linkedId != jellyfinUserId)
         {
