@@ -506,30 +506,29 @@ public class SSOController : ControllerBase
             return BadRequest("No matching provider found");
         }
 
-        if (config.Enabled)
+        // The state token is the dictionary key, so there is no need to scan every
+        // pending login to find it.
+        if (config.Enabled
+            && response.Data is not null
+            && StateManager.TryGetValue(response.Data, out var timedState)
+            && timedState.Valid)
         {
-            foreach (var kvp in StateManager)
-            {
-                if (kvp.Value.State.State.Equals(response.Data) && kvp.Value.Valid)
-                {
-                    Guid userId = await CreateCanonicalLinkAndUserIfNotExist(provider, kvp.Value.Username);
+            Guid userId = await CreateCanonicalLinkAndUserIfNotExist(provider, timedState.Username).ConfigureAwait(false);
 
-                    var authenticationResult = await Authenticate(
-                        userId,
-                        kvp.Value.Admin,
-                        config.EnableAuthorization,
-                        config.EnableAllFolders,
-                        kvp.Value.Folders.ToArray(),
-                        kvp.Value.EnableLiveTv,
-                        kvp.Value.EnableLiveTvManagement,
-                        response,
-                        config.DefaultProvider?.Trim(),
-                        kvp.Value.AvatarURL)
-                        .ConfigureAwait(false);
-                    StateManager.TryRemove(kvp.Key, out _);
-                    return Ok(authenticationResult);
-                }
-            }
+            var authenticationResult = await Authenticate(
+                userId,
+                timedState.Admin,
+                config.EnableAuthorization,
+                config.EnableAllFolders,
+                timedState.Folders.ToArray(),
+                timedState.EnableLiveTv,
+                timedState.EnableLiveTvManagement,
+                response,
+                config.DefaultProvider?.Trim(),
+                timedState.AvatarURL)
+                .ConfigureAwait(false);
+            StateManager.TryRemove(response.Data, out _);
+            return Ok(authenticationResult);
         }
 
         return Problem("Something went wrong");
@@ -748,13 +747,11 @@ public class SSOController : ControllerBase
             return BadRequest("No matching provider found");
         }
 
-        foreach (var kvp in StateManager)
+        if (response.Data is not null
+            && StateManager.TryGetValue(response.Data, out var timedState)
+            && timedState.Valid)
         {
-            if (kvp.Value.State.State.Equals(response.Data) && kvp.Value.Valid)
-            {
-                string providerUserId = kvp.Value.Username;
-                return CreateCanonicalLink(provider, jellyfinUserId, providerUserId);
-            }
+            return CreateCanonicalLink(provider, jellyfinUserId, timedState.Username);
         }
 
         return Problem("Something went wrong!");
