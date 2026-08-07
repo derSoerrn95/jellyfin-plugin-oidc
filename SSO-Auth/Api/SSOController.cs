@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -48,6 +49,10 @@ public class SSOController : ControllerBase
     private readonly IServerConfigurationManager _serverConfigurationManager;
     private readonly IHttpClientFactory _httpClientFactory;
     private static readonly IDictionary<string, TimedAuthorizeState> StateManager = new Dictionary<string, TimedAuthorizeState>();
+
+    // Resolved once: reading the assembly's file version hits disk, and the result cannot
+    // change for the lifetime of the process.
+    private static readonly string PluginUserAgent = BuildUserAgent();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SSOController"/> class.
@@ -130,15 +135,7 @@ public class SSOController : ControllerBase
                 DisablePushedAuthorization = config.DisablePushedAuthorization,
                 LoggerFactory = _loggerFactory,
                 LoadProfile = !config.DoNotLoadProfile,
-                HttpClientFactory = o =>
-                {
-                    var client = _httpClientFactory.CreateClient();
-                    System.Reflection.Assembly assembly = System.Reflection.Assembly.GetExecutingAssembly();
-                    System.Diagnostics.FileVersionInfo fvi = System.Diagnostics.FileVersionInfo.GetVersionInfo(assembly.Location);
-                    string version = fvi.FileVersion;
-                    client.DefaultRequestHeaders.UserAgent.ParseAdd($"Jellyfin-Plugin-OIDC-Auth +{version} (https://github.com/eddymoulton/jellyfin-plugin-oidc)");
-                    return client;
-                }
+                HttpClientFactory = o => CreateHttpClient()
             };
             var oidEndpointUri = new Uri(config.OidEndpoint?.Trim());
             options.Policy.Discovery.AdditionalEndpointBaseAddresses.Add(oidEndpointUri.GetLeftPart(UriPartial.Authority));
@@ -392,16 +389,7 @@ public class SSOController : ControllerBase
                 DisablePushedAuthorization = config.DisablePushedAuthorization,
                 LoggerFactory = _loggerFactory,
                 LoadProfile = !config.DoNotLoadProfile,
-                HttpClientFactory = o =>
-                {
-                    var client = _httpClientFactory.CreateClient();
-                    System.Reflection.Assembly assembly = System.Reflection.Assembly.GetExecutingAssembly();
-                    System.Diagnostics.FileVersionInfo fvi = System.Diagnostics.FileVersionInfo.GetVersionInfo(assembly.Location);
-                    string version = fvi.FileVersion;
-
-                    client.DefaultRequestHeaders.UserAgent.ParseAdd($"Jellyfin-Plugin-OIDC-Auth +{version} (https://github.com/eddymoulton/jellyfin-plugin-oidc)");
-                    return client;
-                }
+                HttpClientFactory = o => CreateHttpClient()
             };
             var oidEndpointUri = new Uri(config.OidEndpoint?.Trim());
             options.Policy.Discovery.AdditionalEndpointBaseAddresses.Add(oidEndpointUri.GetLeftPart(UriPartial.Authority));
@@ -843,12 +831,7 @@ public class SSOController : ControllerBase
         {
             try
             {
-                using var client = _httpClientFactory.CreateClient();
-
-                System.Reflection.Assembly assembly = System.Reflection.Assembly.GetExecutingAssembly();
-                System.Diagnostics.FileVersionInfo fvi = System.Diagnostics.FileVersionInfo.GetVersionInfo(assembly.Location);
-                string version = fvi.FileVersion;
-                client.DefaultRequestHeaders.UserAgent.ParseAdd($"Jellyfin-Plugin-OIDC-Auth +{version} (https://github.com/eddymoulton/jellyfin-plugin-oidc)");
+                using var client = CreateHttpClient();
 
                 var avatarResponse = await client.GetAsync(avatarUrl);
 
@@ -907,6 +890,20 @@ public class SSOController : ControllerBase
         }
 
         return await _sessionManager.AuthenticateDirect(authRequest).ConfigureAwait(false);
+    }
+
+    private static string BuildUserAgent()
+    {
+        var assembly = Assembly.GetExecutingAssembly();
+        var version = FileVersionInfo.GetVersionInfo(assembly.Location).FileVersion;
+        return $"Jellyfin-Plugin-OIDC-Auth +{version} (https://github.com/eddymoulton/jellyfin-plugin-oidc)";
+    }
+
+    private HttpClient CreateHttpClient()
+    {
+        var client = _httpClientFactory.CreateClient();
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(PluginUserAgent);
+        return client;
     }
 
     private void Invalidate()
