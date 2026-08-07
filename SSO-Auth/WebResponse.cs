@@ -1,3 +1,4 @@
+using System;
 using System.Globalization;
 
 namespace Jellyfin.Plugin.SSO_Auth;
@@ -7,6 +8,9 @@ namespace Jellyfin.Plugin.SSO_Auth;
 /// </summary>
 public static class WebResponse
 {
+    // IdnMapping is stateless once configured, so one instance serves every response.
+    private static readonly IdnMapping IdnMapper = new IdnMapping();
+
     /// <summary>
     /// The shared HTML between all of the responses.
     /// </summary>
@@ -415,11 +419,10 @@ const sleep = (milliseconds) => {
     public static string Generator(string data, string provider, string baseUrl, bool isLinking = false)
     {
         // Strip out the protocol (http:// or https://) and convert the domain to Punycode
-        var idnMapping = new IdnMapping();
-        var protocolSeparatorIndex = baseUrl.IndexOf("//");
+        var protocolSeparatorIndex = baseUrl.IndexOf("//", StringComparison.Ordinal);
         var protocol = baseUrl.Substring(0, protocolSeparatorIndex + 2);
         var domain = baseUrl.Substring(protocolSeparatorIndex + 2);
-        var punycodeDomain = idnMapping.GetAscii(domain);
+        var punycodeDomain = IdnMapper.GetAscii(domain);
         var punycodeBaseUrl = protocol + punycodeDomain;
 
         return Base + @"
@@ -476,7 +479,7 @@ async function main() {
 
     var request = {deviceId, appName, appVersion, deviceName, data};
 
-    if (" + $"{isLinking}".ToLower() + @") await link(request);
+    if (" + (isLinking ? "true" : "false") + @") await link(request);
 
     var url = '" + punycodeBaseUrl + "/sso/OID/Auth/" + provider + @"';
 
