@@ -796,6 +796,15 @@ public class SSOController : ControllerBase
             }
         }
 
+        // Fold the default provider into the same save: the profile image assignment above
+        // and this both dirty the same entity, and two round trips are two chances to hit a
+        // concurrency conflict.
+        if (!string.IsNullOrEmpty(defaultProvider))
+        {
+            user.AuthenticationProviderId = defaultProvider;
+            _logger.LogInformation("Set default login provider to {DefaultProvider}", defaultProvider);
+        }
+
         await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
 
         var authRequest = new AuthenticationRequest();
@@ -806,12 +815,6 @@ public class SSOController : ControllerBase
         authRequest.DeviceId = authResponse.DeviceID;
         authRequest.DeviceName = authResponse.DeviceName;
         _logger.LogInformation("Auth request created...");
-        if (!string.IsNullOrEmpty(defaultProvider))
-        {
-            user.AuthenticationProviderId = defaultProvider;
-            await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
-            _logger.LogInformation("Set default login provider to " + defaultProvider);
-        }
 
         return await _sessionManager.AuthenticateDirect(authRequest).ConfigureAwait(false);
     }
