@@ -302,7 +302,7 @@ public class SSOController : ControllerBase
 
             if (timedState.Valid)
             {
-                _logger.LogInformation($"Is request linking: {isLinking}");
+                _logger.LogInformation("Is request linking: {IsLinking}", isLinking);
                 return Content(WebResponse.Generator(data: state, provider: provider, baseUrl: GetRequestBase(config.SchemeOverride, config.PortOverride), isLinking: isLinking), MediaTypeNames.Text.Html);
             }
             else
@@ -527,7 +527,7 @@ public class SSOController : ControllerBase
 
         if (user == null)
         {
-            _logger.LogInformation($"SSO user {canonicalName} doesn't exist, creating...");
+            _logger.LogInformation("SSO user {CanonicalName} doesn't exist, creating...", canonicalName);
             user = await _userManager.CreateUserAsync(canonicalName).ConfigureAwait(false);
 
             // PATCH: Strip default Jellyfin permissions exactly once on creation
