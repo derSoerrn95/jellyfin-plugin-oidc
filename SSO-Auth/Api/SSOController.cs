@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -48,7 +49,10 @@ public class SSOController : ControllerBase
     private readonly IProviderManager _providerManager;
     private readonly IServerConfigurationManager _serverConfigurationManager;
     private readonly IHttpClientFactory _httpClientFactory;
-    private static readonly IDictionary<string, TimedAuthorizeState> StateManager = new Dictionary<string, TimedAuthorizeState>();
+    // Shared by every in-flight login across all requests, so it has to be concurrent:
+    // a plain Dictionary throws "Collection was modified" if one request starts a login
+    // while another is enumerating, and can corrupt its buckets under a concurrent write.
+    private static readonly ConcurrentDictionary<string, TimedAuthorizeState> StateManager = new ConcurrentDictionary<string, TimedAuthorizeState>(StringComparer.Ordinal);
 
     // Resolved once: reading the assembly's file version hits disk, and the result cannot
     // change for the lifetime of the process.
@@ -404,10 +408,18 @@ public class SSOController : ControllerBase
                 return ReturnError(StatusCodes.Status400BadRequest, $"Error preparing login: {state.Error} - {state.ErrorDescription}");
             }
 
-            StateManager.Add(state.State, new TimedAuthorizeState(state, DateTime.Now));
+            // Track whether this is a linking request or not. Set before publishing the
+            // state so a concurrent callback can never observe it half-initialised.
+            var timedState = new TimedAuthorizeState(state, DateTime.UtcNow)
+            {
+                IsLinking = isLinking
+            };
 
-            // Track whether this is a linking request or not.
-            StateManager[state.State].IsLinking = isLinking;
+            if (!StateManager.TryAdd(state.State, timedState))
+            {
+                return ReturnError(StatusCodes.Status500InternalServerError, "Login state collision, please retry");
+            }
+
             return Redirect(state.StartUrl);
         }
 
@@ -514,7 +526,7 @@ public class SSOController : ControllerBase
                         config.DefaultProvider?.Trim(),
                         kvp.Value.AvatarURL)
                         .ConfigureAwait(false);
-                    StateManager.Remove(kvp.Key);
+                    StateManager.TryRemove(kvp.Key, out _);
                     return Ok(authenticationResult);
                 }
             }
@@ -906,14 +918,16 @@ public class SSOController : ControllerBase
         return client;
     }
 
-    private void Invalidate()
+    private static void Invalidate()
     {
+        // UTC throughout: DateTime.Now would expire every pending login an hour early
+        // (or an hour late) across a daylight saving transition.
+        var cutoff = DateTime.UtcNow.AddMinutes(-1);
         foreach (var kvp in StateManager)
         {
-            var now = DateTime.Now;
-            if (now.Subtract(kvp.Value.Created).TotalMinutes > 1)
+            if (kvp.Value.Created < cutoff)
             {
-                StateManager.Remove(kvp.Key);
+                StateManager.TryRemove(kvp.Key, out _);
             }
         }
     }
