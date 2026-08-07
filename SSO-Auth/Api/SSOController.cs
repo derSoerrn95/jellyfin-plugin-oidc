@@ -126,6 +126,14 @@ public class SSOController : ControllerBase
                 return BadRequest("Invalid or expired state");
             }
 
+            // A state is only ever valid for the provider that issued it. Without this,
+            // a state earned at one provider could be redeemed against another, and the
+            // second provider's permissions would be applied to the first one's identity.
+            if (!string.Equals(timedState.Provider, provider, StringComparison.Ordinal))
+            {
+                return BadRequest("State was not issued for this provider");
+            }
+
             // Only used to satisfy the client options: the token exchange below reuses the
             // AuthorizeState captured at challenge time, which carries its own RedirectUri.
             var callbackRedirectUri = GetRequestBase(config.SchemeOverride, config.PortOverride) + $"/sso/OID/{(Request.Path.Value.Contains("/start/", StringComparison.InvariantCultureIgnoreCase) ? "redirect" : "r")}/" + provider;
@@ -360,7 +368,8 @@ public class SSOController : ControllerBase
             // state so a concurrent callback can never observe it half-initialised.
             var timedState = new TimedAuthorizeState(state, DateTime.UtcNow)
             {
-                IsLinking = isLinking
+                IsLinking = isLinking,
+                Provider = provider
             };
 
             if (!StateManager.TryAdd(state.State, timedState))
@@ -454,6 +463,7 @@ public class SSOController : ControllerBase
         if (config.Enabled
             && response.Data is not null
             && StateManager.TryGetValue(response.Data, out var timedState)
+            && string.Equals(timedState.Provider, provider, StringComparison.Ordinal)
             && timedState.Valid)
         {
             Guid userId = await CreateCanonicalLinkAndUserIfNotExist(provider, timedState.Username).ConfigureAwait(false);
@@ -671,6 +681,7 @@ public class SSOController : ControllerBase
 
         if (response.Data is not null
             && StateManager.TryGetValue(response.Data, out var timedState)
+            && string.Equals(timedState.Provider, provider, StringComparison.Ordinal)
             && timedState.Valid)
         {
             return CreateCanonicalLink(provider, jellyfinUserId, timedState.Username);
@@ -1009,6 +1020,11 @@ public class TimedAuthorizeState
     /// tied to a linking flow (instead of a login flow).
     /// </summary>
     public bool IsLinking { get; set; }
+
+    /// <summary>
+    /// Gets or sets the name of the provider this state was issued for.
+    /// </summary>
+    public string Provider { get; set; }
 
     /// <summary>
     /// Gets or sets the folders the user is allowed access to.
