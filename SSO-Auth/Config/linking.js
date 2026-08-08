@@ -1,5 +1,5 @@
-// Canonical names come from the identity provider and provider names from the
-// plugin config, so neither is safe to drop into markup unescaped.
+// Subjects and display names come from the identity provider, and provider names from
+// the plugin config, so none of them is safe to drop into markup unescaped.
 const escapeHtml = (value) =>
   String(value).replace(
     /[&<>"']/g,
@@ -111,17 +111,17 @@ const ssoConfigLinking = {
     }
   },
 
-  populateExistingLinks: (
-    container,
-    provider_mode,
-    provider_name,
-    canonical_names,
-  ) => {
+  populateExistingLinks: (container, provider_mode, provider_name, links) => {
     container
       .querySelectorAll(".sso-provider-link-checkbox-wrapper")
       .forEach((e) => e.remove());
 
-    const checkboxes = canonical_names.map((canonical_name) => {
+    const checkboxes = links.map((link) => {
+      // The subject identifies the link and is what the unlink endpoint takes;
+      // the display name is only what the user recognises themselves by.
+      const subject = link.Subject;
+      const display_name = link.DisplayName || subject;
+
       var out = document.createElement("label");
       out.classList.add("sso-provider-link-checkbox-wrapper");
       out.classList.add("checkbox-wrapper");
@@ -129,12 +129,12 @@ const ssoConfigLinking = {
         <input
           is="emby-checkbox"
           class="sso-link-checkbox"
-          data-id="${escapeHtml(canonical_name)}"
+          data-id="${escapeHtml(subject)}"
           data-mode="${escapeHtml(provider_mode)}"
           data-provider="${escapeHtml(provider_name)}"
           type="checkbox"
         />
-        <span class="checkbox-label">${escapeHtml(canonical_name)}</span>
+        <span class="checkbox-label">${escapeHtml(display_name)}</span>
       `;
       return out;
     });
@@ -152,11 +152,11 @@ const ssoConfigLinking = {
 
     const delete_requests = [...view.querySelectorAll(".sso-link-checkbox")]
       .filter((checkbox_link) => {
-        const canonical_name = checkbox_link.getAttribute("data-id");
+        const subject = checkbox_link.getAttribute("data-id");
         const provider_name = checkbox_link.getAttribute("data-provider");
         const provider_mode = checkbox_link.getAttribute("data-mode");
 
-        if (![canonical_name, provider_name, provider_mode].every((e) => e)) {
+        if (![subject, provider_name, provider_mode].every((e) => e)) {
           return false;
         }
 
@@ -167,14 +167,14 @@ const ssoConfigLinking = {
         return true;
       })
       .map((checked_link) => {
-        const canonical_name = checked_link.getAttribute("data-id");
+        const subject = checked_link.getAttribute("data-id");
         const provider_name = checked_link.getAttribute("data-provider");
         const provider_mode = checked_link.getAttribute("data-mode");
 
         return ApiClient.fetch({
           type: "DELETE",
           url: ApiClient.getUrl(
-            `sso/${provider_mode}/link/${encodeURIComponent(provider_name)}/${currentUserId}/${encodeURIComponent(canonical_name)}`,
+            `sso/${provider_mode}/link/${encodeURIComponent(provider_name)}/${currentUserId}/${encodeURIComponent(subject)}`,
           ),
         });
       });

@@ -145,8 +145,13 @@ public class OidConfig
     public bool NewPath { get; set; }
 
     /// <summary>
-    /// Gets or sets a mapping of canonical names from the provider to jellyfin user ids.
+    /// Gets or sets a mapping of provider subject claims to jellyfin user ids.
     /// </summary>
+    /// <remarks>
+    /// Keyed on the "sub" claim, which providers guarantee to be stable and non-reassignable.
+    /// Configurations written before this change are keyed on the username claim instead and
+    /// are re-keyed on the owner's next login.
+    /// </remarks>
     [XmlElement("CanonicalLinks")]
     public SerializableDictionary<string, Guid> CanonicalLinks
     {
@@ -161,6 +166,16 @@ public class OidConfig
         }
         set => _canonicalLinks = value;
     }
+
+    /// <summary>
+    /// Gets or sets the last known username for each linked subject.
+    /// </summary>
+    /// <remarks>
+    /// Display only, so the self-service linking page can show a readable name rather than a
+    /// bare subject. Never used to resolve an account.
+    /// </remarks>
+    [XmlElement("CanonicalLinkNames")]
+    public SerializableDictionary<string, string> CanonicalLinkNames { get; set; }
 
     /// <summary>
     /// Gets or sets the default username claim when creating new accounts.

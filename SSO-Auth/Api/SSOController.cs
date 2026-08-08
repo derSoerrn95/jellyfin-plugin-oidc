@@ -186,6 +186,13 @@ public class SSOController : ControllerBase
 
             foreach (var claim in result.User.Claims)
             {
+                // The subject is what the account link is keyed on, so it is captured
+                // regardless of which claim supplies the display username.
+                if (claim.Type == "sub")
+                {
+                    timedState.Subject = claim.Value;
+                }
+
                 if (claim.Type == usernameClaim)
                 {
                     timedState.Username = claim.Value;
@@ -304,6 +311,15 @@ public class SSOController : ControllerBase
                         }
                     }
                 }
+            }
+
+            // OpenID Connect requires a subject on every response. Without one there is
+            // nothing stable to key the account link on, so refuse rather than fall back
+            // to the username.
+            if (string.IsNullOrEmpty(timedState.Subject))
+            {
+                _logger.LogError("Provider {Provider} returned no sub claim; cannot identify the account", provider);
+                return ReturnError(StatusCodes.Status400BadRequest, "The provider did not return a subject claim.");
             }
 
             bool isLinking = timedState.IsLinking;
@@ -478,7 +494,7 @@ public class SSOController : ControllerBase
             && string.Equals(timedState.Provider, provider, StringComparison.Ordinal)
             && timedState.Valid)
         {
-            Guid userId = await CreateCanonicalLinkAndUserIfNotExist(provider, timedState.Username).ConfigureAwait(false);
+            Guid userId = await CreateCanonicalLinkAndUserIfNotExist(provider, timedState.Subject, timedState.Username).ConfigureAwait(false);
 
             var authenticationResult = await Authenticate(
                 userId,
@@ -532,25 +548,30 @@ public class SSOController : ControllerBase
         return config.CanonicalLinks;
     }
 
-    private async Task<Guid> CreateCanonicalLinkAndUserIfNotExist(string provider, string canonicalName)
+    private async Task<Guid> CreateCanonicalLinkAndUserIfNotExist(string provider, string subject, string username)
     {
         User user;
 
-        // First try to get the user by its id in case it was already registered before
-        if (!TryGetCanonicalLink(provider, canonicalName, out var userId) || userId == Guid.Empty)
+        // Links are keyed on the subject, so a user renaming themselves at the provider
+        // keeps their Jellyfin account instead of being handed a new one.
+        if (TryGetCanonicalLink(provider, subject, out var userId) && userId != Guid.Empty)
         {
-            // No userId found? Let's try and find the user by name instead
-            user = _userManager.GetUserByName(canonicalName);
+            user = _userManager.GetUserById(userId);
+        }
+        else if (TryMigrateLegacyLink(provider, subject, username, out userId))
+        {
+            user = _userManager.GetUserById(userId);
         }
         else
         {
-            user = _userManager.GetUserById(userId);
+            // No link found? Let's try and find the user by name instead
+            user = _userManager.GetUserByName(username);
         }
 
         if (user == null)
         {
-            _logger.LogInformation("SSO user {CanonicalName} doesn't exist, creating...", canonicalName);
-            user = await _userManager.CreateUserAsync(canonicalName).ConfigureAwait(false);
+            _logger.LogInformation("SSO user {Username} doesn't exist, creating...", username);
+            user = await _userManager.CreateUserAsync(username).ConfigureAwait(false);
 
             // PATCH: Strip default Jellyfin permissions exactly once on creation
             // Either permissions will be overwritten by provider, or this will let them default to none
@@ -565,24 +586,104 @@ public class SSOController : ControllerBase
             user.Password = _cryptoProvider.CreatePasswordHash(Convert.ToBase64String(RandomNumberGenerator.GetBytes(64))).ToString();
 
             // Make sure there aren't any trailing existing links
-            var links = GetCanonicalLinks(provider);
-            links.Remove(canonicalName);
-            UpdateCanonicalLinkConfig(links, provider);
+            RemoveCanonicalLink(provider, subject);
         }
 
-        if (!TryGetCanonicalLink(provider, canonicalName, out userId) || userId == Guid.Empty)
+        if (!TryGetCanonicalLink(provider, subject, out userId) || userId == Guid.Empty)
         {
             _logger.LogInformation("SSO user link doesn't exist, creating...");
             userId = user.Id;
-            CreateCanonicalLink(provider, userId, canonicalName);
+            CreateCanonicalLink(provider, userId, subject, username);
+        }
+        else
+        {
+            // Keep the display name current for the self-service linking page.
+            SetCanonicalLinkName(provider, subject, username);
         }
 
         return userId;
     }
 
-    private static bool TryGetCanonicalLink(string provider, string canonicalName, out Guid userId)
+    /// <summary>
+    /// Re-keys a link written before links moved from the username claim to the subject.
+    /// </summary>
+    /// <remarks>
+    /// This trusts the username exactly as much as the pre-migration plugin did, and only for
+    /// the owner's first login after the upgrade. Deployments that do not trust their provider's
+    /// usernames should clear CanonicalLinks and re-link through the self-service page instead.
+    /// </remarks>
+    private bool TryMigrateLegacyLink(string provider, string subject, string username, out Guid userId)
     {
-        return GetCanonicalLinks(provider).TryGetValue(canonicalName, out userId);
+        userId = Guid.Empty;
+
+        if (string.IsNullOrEmpty(username) || string.Equals(username, subject, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!TryGetCanonicalLink(provider, username, out var legacyUserId) || legacyUserId == Guid.Empty)
+        {
+            return false;
+        }
+
+        _logger.LogInformation(
+            "Migrating the account link for {Username} on {Provider} from the username claim to the subject",
+            username,
+            provider);
+
+        var links = GetCanonicalLinks(provider);
+        links.Remove(username);
+        links[subject] = legacyUserId;
+        UpdateCanonicalLinkConfig(links, provider);
+        SetCanonicalLinkName(provider, subject, username);
+
+        userId = legacyUserId;
+        return true;
+    }
+
+    private static bool TryGetCanonicalLink(string provider, string subject, out Guid userId)
+    {
+        return GetCanonicalLinks(provider).TryGetValue(subject, out userId);
+    }
+
+    private static SerializableDictionary<string, string> GetCanonicalLinkNames(string provider)
+    {
+        if (!TryGetProviderConfig(provider, out var config) || config.CanonicalLinkNames == null)
+        {
+            return new SerializableDictionary<string, string>();
+        }
+
+        return config.CanonicalLinkNames;
+    }
+
+    private static void SetCanonicalLinkName(string provider, string subject, string username)
+    {
+        if (string.IsNullOrEmpty(username))
+        {
+            return;
+        }
+
+        var names = GetCanonicalLinkNames(provider);
+        if (names.TryGetValue(subject, out var existing) && string.Equals(existing, username, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        names[subject] = username;
+        UpdateCanonicalLinkNameConfig(names, provider);
+    }
+
+    private static void RemoveCanonicalLink(string provider, string subject)
+    {
+        var links = GetCanonicalLinks(provider);
+        links.Remove(subject);
+        UpdateCanonicalLinkConfig(links, provider);
+
+        var names = GetCanonicalLinkNames(provider);
+        if (names.Remove(subject))
+        {
+            UpdateCanonicalLinkNameConfig(names, provider);
+        }
     }
 
     /// <summary>
@@ -611,34 +712,32 @@ public class SSOController : ControllerBase
     /// </summary>
     /// <param name="provider">The name of the provider from which the link should be removed.</param>
     /// <param name="jellyfinUserId">The user ID within jellyfin to unlink from the provider.</param>
-    /// <param name="canonicalName">The user ID within jellyfin to unlink.</param>
+    /// <param name="subject">The provider subject to unlink.</param>
     /// <returns>Whether this API endpoint succeeded.</returns>
     [Authorize]
-    [HttpDelete("OID/Link/{provider}/{jellyfinUserId}/{canonicalName}")]
+    [HttpDelete("OID/Link/{provider}/{jellyfinUserId}/{subject}")]
     [Consumes(MediaTypeNames.Application.Json)]
     [Produces(MediaTypeNames.Application.Json)]
-    public async Task<ActionResult> DeleteCanonicalLink([FromRoute] string provider, [FromRoute] Guid jellyfinUserId, [FromRoute] string canonicalName)
+    public async Task<ActionResult> DeleteCanonicalLink([FromRoute] string provider, [FromRoute] Guid jellyfinUserId, [FromRoute] string subject)
     {
         if (!await RequestHelpers.AssertCanUpdateUser(_authContext, HttpContext.Request, jellyfinUserId, true).ConfigureAwait(false))
         {
             return StatusCode(StatusCodes.Status403Forbidden, "Current user is not allowed to unlink SSO providers for user ID.");
         }
 
-        if (!TryGetCanonicalLink(provider, canonicalName, out var linkedId))
+        if (!TryGetCanonicalLink(provider, subject, out var linkedId))
         {
-            return NotFound("No link is registered for that canonical name.");
+            return NotFound("No link is registered for that subject.");
         }
 
         if (linkedId != jellyfinUserId)
         {
-            return StatusCode(StatusCodes.Status409Conflict, "jellyfin UID does not match id registered to that canonical name.");
+            return StatusCode(StatusCodes.Status409Conflict, "jellyfin UID does not match id registered to that subject.");
         }
 
-        var links = GetCanonicalLinks(provider);
+        RemoveCanonicalLink(provider, subject);
 
-        links.Remove(canonicalName);
-
-        return UpdateCanonicalLinkConfig(links, provider);
+        return Ok();
     }
 
     /// <summary>
@@ -649,23 +748,29 @@ public class SSOController : ControllerBase
     [Authorize]
     [HttpGet("oid/links/{jellyfinUserId}")]
     [Produces(MediaTypeNames.Application.Json)]
-    public async Task<ActionResult<SerializableDictionary<string, IEnumerable<string>>>> GetOidLinksByUser(Guid jellyfinUserId)
+    public async Task<ActionResult<Dictionary<string, List<OidLinkInfo>>>> GetOidLinksByUser(Guid jellyfinUserId)
     {
         if (!await RequestHelpers.AssertCanUpdateUser(_authContext, HttpContext.Request, jellyfinUserId, true).ConfigureAwait(false))
         {
             return StatusCode(StatusCodes.Status403Forbidden, "Non-admin is not allowed to query other user's mappings.");
         }
 
-        var mappings = new SerializableDictionary<string, IEnumerable<string>>();
+        var mappings = new Dictionary<string, List<OidLinkInfo>>();
 
         foreach (var provider in SSOPlugin.Instance.Configuration.OidConfigs)
         {
+            var names = GetCanonicalLinkNames(provider.Key);
+
             // Materialised rather than left lazy: a deferred query is only evaluated while
             // the response is serialised, by which point the configuration it reads may
             // have been replaced by a concurrent update.
             mappings[provider.Key] = provider.Value.CanonicalLinks
                 .Where(link => link.Value == jellyfinUserId)
-                .Select(link => link.Key)
+                .Select(link => new OidLinkInfo
+                {
+                    Subject = link.Key,
+                    DisplayName = names.TryGetValue(link.Key, out var name) ? name : link.Key
+                })
                 .ToList();
         }
 
@@ -696,32 +801,44 @@ public class SSOController : ControllerBase
             && string.Equals(timedState.Provider, provider, StringComparison.Ordinal)
             && timedState.Valid)
         {
-            return CreateCanonicalLink(provider, jellyfinUserId, timedState.Username);
+            return CreateCanonicalLink(provider, jellyfinUserId, timedState.Subject, timedState.Username);
         }
 
         return Problem("Something went wrong!");
     }
 
-    private ActionResult CreateCanonicalLink(string provider, [FromRoute] Guid jellyfinUserId, string providerUserId)
+    private ActionResult CreateCanonicalLink(string provider, [FromRoute] Guid jellyfinUserId, string subject, string displayName)
     {
         if (!TryGetProviderConfig(provider, out _))
         {
             return BadRequest("No matching provider found");
         }
 
+        if (string.IsNullOrEmpty(subject))
+        {
+            return BadRequest("The provider did not return a subject claim.");
+        }
+
         var links = GetCanonicalLinks(provider);
-        links[providerUserId] = jellyfinUserId;
+        links[subject] = jellyfinUserId;
         UpdateCanonicalLinkConfig(links, provider);
+        SetCanonicalLinkName(provider, subject, displayName);
 
         return NoContent();
     }
 
-    private OkResult UpdateCanonicalLinkConfig(SerializableDictionary<string, Guid> links, string provider)
+    private static void UpdateCanonicalLinkConfig(SerializableDictionary<string, Guid> links, string provider)
     {
         var configuration = SSOPlugin.Instance.Configuration;
         configuration.OidConfigs[provider].CanonicalLinks = links;
         SSOPlugin.Instance.UpdateConfiguration(configuration);
-        return Ok();
+    }
+
+    private static void UpdateCanonicalLinkNameConfig(SerializableDictionary<string, string> names, string provider)
+    {
+        var configuration = SSOPlugin.Instance.Configuration;
+        configuration.OidConfigs[provider].CanonicalLinkNames = names;
+        SSOPlugin.Instance.UpdateConfiguration(configuration);
     }
 
     /// <summary>
@@ -981,6 +1098,22 @@ public class AuthResponse
 }
 
 /// <summary>
+/// One provider identity linked to a Jellyfin account.
+/// </summary>
+public class OidLinkInfo
+{
+    /// <summary>
+    /// Gets or sets the provider's subject claim, which identifies the link.
+    /// </summary>
+    public string Subject { get; set; }
+
+    /// <summary>
+    /// Gets or sets the last known username for the subject, for display only.
+    /// </summary>
+    public string DisplayName { get; set; }
+}
+
+/// <summary>
 /// A manager for OpenID to manage the state of the clients.
 /// </summary>
 public class TimedAuthorizeState
@@ -1021,6 +1154,11 @@ public class TimedAuthorizeState
     /// Gets or sets the user tied to the state.
     /// </summary>
     public string Username { get; set; }
+
+    /// <summary>
+    /// Gets or sets the provider's subject claim for the user tied to the state.
+    /// </summary>
+    public string Subject { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the user is an administrator.
