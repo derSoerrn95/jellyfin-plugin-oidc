@@ -29,26 +29,15 @@ public class SSOViewsController : ControllerBase
 
     private ActionResult ServeView(string viewName)
     {
-        IEnumerable<PluginPageInfo> pages = null;
-        if (SSOPlugin.Instance == null)
-        {
-            return BadRequest("No plugin instance found");
-        }
+        IEnumerable<PluginPageInfo> pages = SSOPlugin.Instance.GetViews();
 
-        pages = SSOPlugin.Instance.GetViews();
-
-        if (pages == null)
-        {
-            return NotFound("Pages is null or empty");
-        }
-
-        var view = pages.FirstOrDefault(pageInfo => pageInfo.Name == viewName, null);
+        PluginPageInfo? view = pages.FirstOrDefault(pageInfo => pageInfo.Name == viewName);
 
         if (view == null)
         {
             return NotFound("No matching view found");
         }
-#nullable enable
+
         Stream? stream = SSOPlugin.Instance.GetType().Assembly.GetManifestResourceStream(view.EmbeddedResourcePath);
 
         if (stream == null)
@@ -56,7 +45,7 @@ public class SSOViewsController : ControllerBase
             _logger.LogError("Failed to get resource {Resource}", view.EmbeddedResourcePath);
             return NotFound();
         }
-#nullable disable
+
         return File(stream, MimeTypes.GetMimeType(view.EmbeddedResourcePath));
     }
 

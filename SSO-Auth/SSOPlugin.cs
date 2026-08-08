@@ -27,7 +27,11 @@ public class SSOPlugin : BasePlugin<PluginConfiguration>, IPlugin, IHasWebPages
     /// <summary>
     /// Gets the instance of the SSO plugin.
     /// </summary>
-    public static SSOPlugin Instance { get; private set; }
+    /// <remarks>
+    /// Assigned by the constructor, which Jellyfin runs while loading the plugin and long
+    /// before any controller can reach it.
+    /// </remarks>
+    public static SSOPlugin Instance { get; private set; } = null!;
 
     /// <summary>
     /// Gets the name of the SSO plugin.

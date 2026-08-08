@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -136,7 +137,7 @@ public class SSOController : ControllerBase
 
             // Only used to satisfy the client options: the token exchange below reuses the
             // AuthorizeState captured at challenge time, which carries its own RedirectUri.
-            var callbackRedirectUri = GetRequestBase(config.SchemeOverride, config.PortOverride) + $"/sso/OID/{(Request.Path.Value.Contains("/start/", StringComparison.InvariantCultureIgnoreCase) ? "redirect" : "r")}/" + provider;
+            var callbackRedirectUri = GetRequestBase(config.SchemeOverride, config.PortOverride) + $"/sso/OID/{(IsNewPathRequest() ? "redirect" : "r")}/" + provider;
 
             var oidcClient = CreateOidcClient(config, callbackRedirectUri);
             var currentState = timedState.State;
@@ -240,14 +241,14 @@ public class SSOController : ControllerBase
                                     }
                                 }
 
-                                if (missingSegment || !json.TryGetValue(segments[^1], out var rolesToken) || rolesToken is not JArray rolesArray)
+                                if (missingSegment || json is null || !json.TryGetValue(segments[^1], out var rolesToken) || rolesToken is not JArray rolesArray)
                                 {
                                     roles = new List<string>();
                                 }
                                 else
                                 {
                                     // The final step is to take the JSON and turn it from a dictionary into a string
-                                    roles = rolesArray.ToObject<List<string>>();
+                                    roles = rolesArray.ToObject<List<string>>() ?? new List<string>();
                                 }
                             }
                         }
@@ -271,7 +272,7 @@ public class SSOController : ControllerBase
                             {
                                 foreach (FolderRoleMap folderRoleMap in config.FolderRoleMapping)
                                 {
-                                    if (role.Equals(folderRoleMap.Role?.Trim(), StringComparison.Ordinal))
+                                    if (folderRoleMap.Folders != null && role.Equals(folderRoleMap.Role?.Trim(), StringComparison.Ordinal))
                                     {
                                         timedState.Folders.AddRange(folderRoleMap.Folders);
                                     }
@@ -320,6 +321,13 @@ public class SSOController : ControllerBase
             {
                 _logger.LogError("Provider {Provider} returned no sub claim; cannot identify the account", provider);
                 return ReturnError(StatusCodes.Status400BadRequest, "The provider did not return a subject claim.");
+            }
+
+            if (string.IsNullOrEmpty(timedState.Username))
+            {
+                // No username claim came back, or it was empty. The subject is the only
+                // thing left to name the account after.
+                timedState.Username = timedState.Subject;
             }
 
             bool isLinking = timedState.IsLinking;
@@ -381,7 +389,7 @@ public class SSOController : ControllerBase
             bool newPath = config.NewPath;
             if (!isLinking)
             {
-                newPath = Request.Path.Value.Contains("/start/", StringComparison.InvariantCultureIgnoreCase);
+                newPath = IsNewPathRequest();
 
                 // Written through rather than only assigned: this used to mutate the
                 // in-memory config object alone, so the choice was lost on restart and
@@ -510,6 +518,8 @@ public class SSOController : ControllerBase
             && response.Data is not null
             && StateManager.TryGetValue(response.Data, out var timedState)
             && string.Equals(timedState.Provider, provider, StringComparison.Ordinal)
+            && timedState.Subject is not null
+            && timedState.Username is not null
             && timedState.Valid)
         {
             Guid? userId = await CreateCanonicalLinkAndUserIfNotExist(provider, timedState.Subject, timedState.Username).ConfigureAwait(false);
@@ -548,7 +558,7 @@ public class SSOController : ControllerBase
     [HttpPost("Unregister/{username}")]
     public async Task<ActionResult> Unregister(string username, [FromBody] string provider)
     {
-        User user = _userManager.GetUserByName(username);
+        User? user = _userManager.GetUserByName(username);
 
         if (user == null)
         {
@@ -577,7 +587,7 @@ public class SSOController : ControllerBase
     /// </returns>
     private async Task<Guid?> CreateCanonicalLinkAndUserIfNotExist(string provider, string subject, string username)
     {
-        User user;
+        User? user;
 
         // Links are keyed on the subject, so a user renaming themselves at the provider
         // keeps their Jellyfin account instead of being handed a new one.
@@ -632,7 +642,7 @@ public class SSOController : ControllerBase
             policy.EnabledFolders = Array.Empty<Guid>();
             await _userManager.UpdatePolicyAsync(user.Id, policy).ConfigureAwait(false);
 
-            user.AuthenticationProviderId = GetType().FullName;
+            user.AuthenticationProviderId = GetType().FullName!;
             // https://jonathancrozier.com/blog/how-to-generate-a-cryptographically-secure-random-string-in-dot-net-with-c-sharp
             user.Password = _cryptoProvider.CreatePasswordHash(Convert.ToBase64String(RandomNumberGenerator.GetBytes(64))).ToString();
 
@@ -707,7 +717,7 @@ public class SSOController : ControllerBase
         return config.CanonicalLinkNames;
     }
 
-    private static void SetCanonicalLinkName(string provider, string subject, string username)
+    private static void SetCanonicalLinkName(string provider, string subject, string? username)
     {
         if (string.IsNullOrEmpty(username))
         {
@@ -850,6 +860,7 @@ public class SSOController : ControllerBase
         if (response.Data is not null
             && StateManager.TryGetValue(response.Data, out var timedState)
             && string.Equals(timedState.Provider, provider, StringComparison.Ordinal)
+            && timedState.Subject is not null
             && timedState.Valid)
         {
             return CreateCanonicalLink(provider, jellyfinUserId, timedState.Subject, timedState.Username);
@@ -858,7 +869,7 @@ public class SSOController : ControllerBase
         return Problem("Something went wrong!");
     }
 
-    private ActionResult CreateCanonicalLink(string provider, [FromRoute] Guid jellyfinUserId, string subject, string displayName)
+    private ActionResult CreateCanonicalLink(string provider, [FromRoute] Guid jellyfinUserId, string subject, string? displayName)
     {
         if (!TryGetProviderConfig(provider, out _))
         {
@@ -905,9 +916,14 @@ public class SSOController : ControllerBase
     /// <param name="authResponse">The client information to authenticate the user with.</param>
     /// <param name="defaultProvider">The default provider of the user to be set after logging in.</param>
     /// <param name="avatarUrl">The new avatar url for the user.</param>
-    private async Task<AuthenticationResult> Authenticate(Guid userId, bool isAdmin, bool enableAuthorization, bool enableAllFolders, string[] enabledFolders, bool enableLiveTv, bool enableLiveTvAdmin, AuthResponse authResponse, string defaultProvider, string avatarUrl)
+    private async Task<AuthenticationResult> Authenticate(Guid userId, bool isAdmin, bool enableAuthorization, bool enableAllFolders, string[] enabledFolders, bool enableLiveTv, bool enableLiveTvAdmin, AuthResponse authResponse, string? defaultProvider, string? avatarUrl)
     {
-        User user = _userManager.GetUserById(userId);
+        User? user = _userManager.GetUserById(userId);
+
+        if (user == null)
+        {
+            throw new InvalidOperationException($"No Jellyfin user exists for id {userId}");
+        }
 
         // Persist permissions via UpdatePolicyAsync rather than SetPermission + UpdateUserAsync:
         // on Jellyfin 10.11 the latter does not save the Permissions table (jellyfin/jellyfin#16298).
@@ -943,7 +959,8 @@ public class SSOController : ControllerBase
         // UpdatePolicyAsync saved through its own DbContext, so the `user` handle loaded above is
         // now stale (its row-version no longer matches). Re-fetch before any further UpdateUserAsync,
         // otherwise the next save throws DbUpdateConcurrencyException ("0 rows affected").
-        user = _userManager.GetUserById(userId);
+        user = _userManager.GetUserById(userId)
+               ?? throw new InvalidOperationException($"Jellyfin user {userId} disappeared while authenticating");
 
         if (avatarUrl is not null)
         {
@@ -967,22 +984,19 @@ public class SSOController : ControllerBase
                 var extension = contentType.Split("/").Last();
                 using var stream = await avatarResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
 
-                if (user != null)
+                var userDataPath =
+                    Path.Combine(
+                        _serverConfigurationManager.ApplicationPaths.UserConfigurationDirectoryPath,
+                        user.Username);
+                if (user.ProfileImage is not null)
                 {
-                    var userDataPath =
-                        Path.Combine(
-                            _serverConfigurationManager.ApplicationPaths.UserConfigurationDirectoryPath,
-                            user.Username);
-                    if (user.ProfileImage is not null)
-                    {
-                        await _userManager.ClearProfileImageAsync(user).ConfigureAwait(false);
-                    }
-
-                    user.ProfileImage = new ImageInfo(Path.Combine(userDataPath, "profile" + extension));
-
-                    await _providerManager.SaveImage(stream, contentType, user.ProfileImage.Path)
-                        .ConfigureAwait(false);
+                    await _userManager.ClearProfileImageAsync(user).ConfigureAwait(false);
                 }
+
+                user.ProfileImage = new ImageInfo(Path.Combine(userDataPath, "profile" + extension));
+
+                await _providerManager.SaveImage(stream, contentType, user.ProfileImage.Path)
+                    .ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -1015,7 +1029,7 @@ public class SSOController : ControllerBase
 
     private OidcClient CreateOidcClient(OidConfig config, string redirectUri)
     {
-        var endpoint = config.OidEndpoint?.Trim();
+        var endpoint = config.OidEndpoint?.Trim() ?? string.Empty;
         var options = new OidcClientOptions
         {
             Authority = endpoint,
@@ -1039,7 +1053,15 @@ public class SSOController : ControllerBase
         return new OidcClient(options);
     }
 
-    private static bool ContainsRole(string[] configuredRoles, string role)
+    /// <summary>
+    /// Whether this request arrived on the descriptive "/start/" alias rather than "/p/".
+    /// </summary>
+    private bool IsNewPathRequest()
+    {
+        return Request.Path.Value?.Contains("/start/", StringComparison.InvariantCultureIgnoreCase) == true;
+    }
+
+    private static bool ContainsRole(string[]? configuredRoles, string role)
     {
         return configuredRoles != null && Array.IndexOf(configuredRoles, role) >= 0;
     }
@@ -1069,7 +1091,7 @@ public class SSOController : ControllerBase
         }
     }
 
-    private static bool TryGetProviderConfig(string provider, out OidConfig config)
+    private static bool TryGetProviderConfig(string provider, [NotNullWhen(true)] out OidConfig? config)
     {
         return SSOPlugin.Instance.Configuration.OidConfigs.TryGetValue(provider, out config);
     }
@@ -1102,7 +1124,7 @@ public class SSOController : ControllerBase
         }
     }
 
-    private string GetRequestBase(string schemeOverride = null, int? portOverride = null)
+    private string GetRequestBase(string? schemeOverride = null, int? portOverride = null)
     {
         int requestPort;
 
@@ -1152,27 +1174,27 @@ public class AuthResponse
     /// <summary>
     /// Gets or sets the device ID of the client.
     /// </summary>
-    public string DeviceID { get; set; }
+    public string? DeviceID { get; set; }
 
     /// <summary>
     /// Gets or sets the device name of the client.
     /// </summary>
-    public string DeviceName { get; set; }
+    public string? DeviceName { get; set; }
 
     /// <summary>
     /// Gets or sets the app name of the client.
     /// </summary>
-    public string AppName { get; set; }
+    public string? AppName { get; set; }
 
     /// <summary>
     /// Gets or sets the app version of the client.
     /// </summary>
-    public string AppVersion { get; set; }
+    public string? AppVersion { get; set; }
 
     /// <summary>
     /// Gets or sets the auth data of the client (for authorizing the response).
     /// </summary>
-    public string Data { get; set; }
+    public string? Data { get; set; }
 }
 
 /// <summary>
@@ -1183,12 +1205,12 @@ public class OidLinkInfo
     /// <summary>
     /// Gets or sets the provider's subject claim, which identifies the link.
     /// </summary>
-    public string Subject { get; set; }
+    public string? Subject { get; set; }
 
     /// <summary>
     /// Gets or sets the last known username for the subject, for display only.
     /// </summary>
-    public string DisplayName { get; set; }
+    public string? DisplayName { get; set; }
 }
 
 /// <summary>
@@ -1211,6 +1233,7 @@ public class TimedAuthorizeState
         EnableLiveTv = false;
         EnableLiveTvManagement = false;
         AvatarURL = null;
+        Folders = new List<string>();
     }
 
     /// <summary>
@@ -1231,12 +1254,12 @@ public class TimedAuthorizeState
     /// <summary>
     /// Gets or sets the user tied to the state.
     /// </summary>
-    public string Username { get; set; }
+    public string? Username { get; set; }
 
     /// <summary>
     /// Gets or sets the provider's subject claim for the user tied to the state.
     /// </summary>
-    public string Subject { get; set; }
+    public string? Subject { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the user is an administrator.
@@ -1252,12 +1275,12 @@ public class TimedAuthorizeState
     /// <summary>
     /// Gets or sets the name of the provider this state was issued for.
     /// </summary>
-    public string Provider { get; set; }
+    public string? Provider { get; set; }
 
     /// <summary>
     /// Gets or sets the folders the user is allowed access to.
     /// </summary>
-    public List<string> Folders { get; set; }
+    public List<string> Folders { get; set; } = new List<string>();
 
     /// <summary>
     /// Gets or sets a value indicating whether the user is allowed to view live TV.
@@ -1272,5 +1295,5 @@ public class TimedAuthorizeState
     /// <summary>
     /// Gets or sets the user avatar url.
     /// </summary>
-    public string AvatarURL { get; set; }
+    public string? AvatarURL { get; set; }
 }

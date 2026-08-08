@@ -30,22 +30,22 @@ public class PluginConfiguration : MediaBrowser.Model.Plugins.BasePluginConfigur
 [XmlRoot("PluginConfiguration")]
 public class OidConfig
 {
-    private SerializableDictionary<string, Guid> _canonicalLinks;
+    private SerializableDictionary<string, Guid>? _canonicalLinks;
 
     /// <summary>
     /// Gets or sets the OpenID well-known information endpoint.
     /// </summary>
-    public string OidEndpoint { get; set; }
+    public string? OidEndpoint { get; set; }
 
     /// <summary>
     /// Gets or sets OpenID client ID.
     /// </summary>
-    public string OidClientId { get; set; }
+    public string? OidClientId { get; set; }
 
     /// <summary>
     /// Gets or sets OpenID shared secret.
     /// </summary>
-    public string OidSecret { get; set; }
+    public string? OidSecret { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the provider is enabled.
@@ -76,17 +76,17 @@ public class OidConfig
     /// <summary>
     /// Gets or sets what folders should users have access to by default.
     /// </summary>
-    public string[] EnabledFolders { get; set; }
+    public string[]? EnabledFolders { get; set; }
 
     /// <summary>
     /// Gets or sets the roles that are checked to determine whether the user is an administrator.
     /// </summary>
-    public string[] AdminRoles { get; set; }
+    public string[]? AdminRoles { get; set; }
 
     /// <summary>
     /// Gets or sets what roles are checked to determine whether the user is allowed to use Jellyfin.
     /// </summary>
-    public string[] Roles { get; set; }
+    public string[]? Roles { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether RBAC is used to manage folder access.
@@ -111,39 +111,39 @@ public class OidConfig
     /// <summary>
     /// Gets or sets the roles that are checked to determine whether the user is allowed to view Live TV.
     /// </summary>
-    public string[] LiveTvRoles { get; set; }
+    public string[]? LiveTvRoles { get; set; }
 
     /// <summary>
     /// Gets or sets the roles that are checked to determine whether the user is allowed to manage Live TV.
     /// </summary>
-    public string[] LiveTvManagementRoles { get; set; }
+    public string[]? LiveTvManagementRoles { get; set; }
 
     /// <summary>
     /// Gets or sets which folders map to what roles in RBAC.
     /// </summary>
     [XmlArray("FolderRoleMappings")]
     [XmlArrayItem(typeof(FolderRoleMap), ElementName = "FolderRoleMappings")]
-    public List<FolderRoleMap> FolderRoleMapping { get; set; }
+    public List<FolderRoleMap>? FolderRoleMapping { get; set; }
 
     /// <summary>
     /// Gets or sets the claim to check roles against. Separated by "."s.
     /// </summary>
-    public string RoleClaim { get; set; }
+    public string? RoleClaim { get; set; }
 
     /// <summary>
     /// Gets or Sets additional Scopes to request access to in the authorization request.
     /// </summary>
-    public string[] OidScopes { get; set; }
+    public string[]? OidScopes { get; set; }
 
     /// <summary>
     /// Gets or sets the default provider the user after logging in with SSO.
     /// </summary>
-    public string DefaultProvider { get; set; }
+    public string? DefaultProvider { get; set; }
 
     /// <summary>
     /// Gets or sets the redirect scheme override.
     /// </summary>
-    public string SchemeOverride { get; set; }
+    public string? SchemeOverride { get; set; }
 
     /// <summary>
     /// Gets or sets the redirect port override.
@@ -186,17 +186,17 @@ public class OidConfig
     /// bare subject. Never used to resolve an account.
     /// </remarks>
     [XmlElement("CanonicalLinkNames")]
-    public SerializableDictionary<string, string> CanonicalLinkNames { get; set; }
+    public SerializableDictionary<string, string>? CanonicalLinkNames { get; set; }
 
     /// <summary>
     /// Gets or sets the default username claim when creating new accounts.
     /// </summary>
-    public string DefaultUsernameClaim { get; set; }
+    public string? DefaultUsernameClaim { get; set; }
 
     /// <summary>
     /// Gets or sets the URL format of the new user avatar.
     /// </summary>
-    public string AvatarUrlFormat { get; set; }
+    public string? AvatarUrlFormat { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether HTTPS in the discovery endpoint is required.
@@ -232,10 +232,10 @@ public class FolderRoleMap
     /// <summary>
     /// Gets or sets the role of the mapping.
     /// </summary>
-    public string Role { get; set; }
+    public string? Role { get; set; }
 
     /// <summary>
     /// Gets or sets the folders that are allowed from the given role.
     /// </summary>
-    public List<string> Folders { get; set; }
+    public List<string>? Folders { get; set; }
 }

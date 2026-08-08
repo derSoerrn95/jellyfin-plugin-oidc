@@ -35,6 +35,13 @@ public static class RequestHelpers
 
         var authenticatedUser = auth.User;
 
+        // No resolved user means an unauthenticated or token-only request: deny rather than
+        // dereference it.
+        if (authenticatedUser is null)
+        {
+            return false;
+        }
+
         // If they're going to update the record of another user, they must be an administrator
         if ((!userId.Equals(auth.UserId) && !authenticatedUser.HasPermission(PermissionKind.IsAdministrator))
             || (restrictUserPreferences && !authenticatedUser.EnableUserPreferenceAccess))
