@@ -494,10 +494,15 @@ public class SSOController : ControllerBase
             && string.Equals(timedState.Provider, provider, StringComparison.Ordinal)
             && timedState.Valid)
         {
-            Guid userId = await CreateCanonicalLinkAndUserIfNotExist(provider, timedState.Subject, timedState.Username).ConfigureAwait(false);
+            Guid? userId = await CreateCanonicalLinkAndUserIfNotExist(provider, timedState.Subject, timedState.Username).ConfigureAwait(false);
+
+            if (userId is null)
+            {
+                return Conflict("A Jellyfin account with this username already exists and is not linked to this provider. Link it from the account linking page, or enable username account adoption for this provider.");
+            }
 
             var authenticationResult = await Authenticate(
-                userId,
+                userId.Value,
                 timedState.Admin,
                 config.EnableAuthorization,
                 config.EnableAllFolders,
@@ -548,7 +553,11 @@ public class SSOController : ControllerBase
         return config.CanonicalLinks;
     }
 
-    private async Task<Guid> CreateCanonicalLinkAndUserIfNotExist(string provider, string subject, string username)
+    /// <returns>
+    /// The Jellyfin user id for the provider identity, or null if the username is already taken
+    /// by a local account this provider is not allowed to adopt.
+    /// </returns>
+    private async Task<Guid?> CreateCanonicalLinkAndUserIfNotExist(string provider, string subject, string username)
     {
         User user;
 
@@ -562,14 +571,38 @@ public class SSOController : ControllerBase
         {
             user = _userManager.GetUserById(userId);
         }
+        else if (TryGetProviderConfig(provider, out var providerConfig) && providerConfig.AllowUsernameAccountAdoption)
+        {
+            // No link found? Let's try and find the user by name instead. Opt-in, because it
+            // hands whoever controls the username claim any local account of the same name,
+            // administrators included.
+            user = _userManager.GetUserByName(username);
+
+            if (user != null)
+            {
+                _logger.LogWarning(
+                    "Adopting existing local account {Username} for a first login on {Provider}; the provider's username claim is authoritative for this provider",
+                    username,
+                    provider);
+            }
+        }
         else
         {
-            // No link found? Let's try and find the user by name instead
-            user = _userManager.GetUserByName(username);
+            user = null;
         }
 
         if (user == null)
         {
+            if (_userManager.GetUserByName(username) != null)
+            {
+                // Creating would fail on the duplicate username anyway; report why instead.
+                _logger.LogWarning(
+                    "Refusing the login for {Username} on {Provider}: a local account of that name exists but is not linked to this provider, and username account adoption is disabled",
+                    username,
+                    provider);
+                return null;
+            }
+
             _logger.LogInformation("SSO user {Username} doesn't exist, creating...", username);
             user = await _userManager.CreateUserAsync(username).ConfigureAwait(false);
 

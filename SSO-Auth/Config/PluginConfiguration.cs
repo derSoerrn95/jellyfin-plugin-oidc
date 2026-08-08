@@ -58,6 +58,17 @@ public class OidConfig
     public bool EnableAuthorization { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether a first-time login may take over an existing
+    /// local account whose username matches the provider's username claim.
+    /// </summary>
+    /// <remarks>
+    /// Off by default. Turning it on treats the provider's username claim as authoritative
+    /// over Jellyfin's own accounts, so it is only safe where usernames are assigned by an
+    /// administrator and cannot be chosen or re-used by the account holder.
+    /// </remarks>
+    public bool AllowUsernameAccountAdoption { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether all folders are allowed by default.
     /// </summary>
     public bool EnableAllFolders { get; set; }

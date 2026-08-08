@@ -232,6 +232,38 @@
                   <label>
                     <input
                       is="emby-checkbox"
+                      id="AllowUsernameAccountAdoption"
+                      name="AllowUsernameAccountAdoption"
+                      type="checkbox"
+                      class="sso-toggle"
+                    />
+                    <span>Adopt existing accounts by username</span>
+                  </label>
+                  <div class="fieldDescription checkboxFieldDescription">
+                    On a user's first login, take over the existing Jellyfin
+                    account whose username matches the provider's username
+                    claim, instead of creating a new one.
+                    <br />
+                    <strong
+                      >Only enable this if usernames at your provider are
+                      assigned by an administrator</strong
+                    >
+                    and cannot be chosen or re-used by the account holder.
+                    Otherwise anyone able to set their own username can take
+                    over any Jellyfin account of that name, including an
+                    administrator's.
+                    <br />
+                    Leave this off and use the account linking page to attach a
+                    provider identity to an existing account.
+                  </div>
+                </div>
+
+                <div
+                  class="checkboxContainer checkboxContainer-withDescription"
+                >
+                  <label>
+                    <input
+                      is="emby-checkbox"
                       id="EnableAllFolders"
                       name="EnableAllFolders"
                       type="checkbox"

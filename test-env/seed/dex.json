@@ -4,6 +4,7 @@
   "oidSecret": "dev-secret",
   "enabled": true,
   "enableAuthorization": true,
+  "allowUsernameAccountAdoption": true,
   "enableAllFolders": true,
   "enabledFolders": [],
   "roles": ["jellyfin-users", "jellyfin-admin"],

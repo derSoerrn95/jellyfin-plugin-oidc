@@ -90,7 +90,11 @@ See [Building & Releasing](docs/building.md) for instructions on how to build fr
 
 ## Limitations
 
-Logging in with an SSO account that has the same username as an existing Jellyfin account will override the permissions for the user. Use caution when overriding the administrator account!
+Accounts are linked to the provider's `sub` claim, so renaming a user at your provider keeps their Jellyfin account.
+
+By default, an SSO login will **not** take over an existing Jellyfin account that happens to share its username — it creates a new account, or refuses if the name is taken. To attach an SSO identity to an account that already exists, use the self-service linking page at `/SSOViews/linking`.
+
+The old behaviour is available per provider as **Adopt existing accounts by username**. Only enable it if usernames at your provider are assigned by an administrator and cannot be chosen or re-used by the account holder — otherwise anyone who can set their own username can take over the matching Jellyfin account, including an administrator's.
 
 ~~There is no GUI to sign in. You have to make it yourself! The buttons should redirect to something like this: [https://myjellyfin.example.com/sso/OID/start/clientid](https://myjellyfin.example.com/sso/OID/start/clientid) replacing `clientid` with the provider client ID.~~
 
