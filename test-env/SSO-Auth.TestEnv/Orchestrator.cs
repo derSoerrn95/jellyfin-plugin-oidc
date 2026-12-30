@@ -83,10 +83,12 @@ public sealed class Orchestrator(EnvConfig config)
         Console.Out.WriteLine("    promote@test.local      groups: jellyfin-admin   (promotion test)");
         Console.Out.WriteLine("    demote@test.local       groups: jellyfin-users   (demote test)");
         Console.Out.WriteLine("    folderuser@test.local   groups: jellyfin-users   (folder-roles test)");
+        Console.Out.WriteLine("    limiteduser@test.local  groups: jellyfin-limited (role-policy test)");
         Console.Out.WriteLine();
         Console.Out.WriteLine("  Providers (seed/<name>.json):");
         Console.Out.WriteLine("    dex              all-folders access");
         Console.Out.WriteLine("    dex-folderroles  role-based folder access (jellyfin-users -> Movies)");
+        Console.Out.WriteLine("    dex-rolepolicies role policies (jellyfin-limited -> Movies tagged 'kids')");
         Console.Out.WriteLine();
         Console.Out.WriteLine("  To start the OIDC login flow, open:");
         Console.Out.WriteLine($"    {config.JellyfinBaseUrl}/sso/OID/start/{config.ProviderName}");

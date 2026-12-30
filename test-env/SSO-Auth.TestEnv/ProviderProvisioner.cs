@@ -109,19 +109,17 @@ public sealed class ProviderProvisioner(EnvConfig config)
     }
 
     /// <summary>
-    /// Rewrites folderRoleMapping[].folders entries: a value that is already a Guid is kept as-is,
+    /// Rewrites folderRoleMapping[].folders and rolePolicies[].folders entries: a value that is already a Guid is kept as-is,
     /// anything else is treated as a library name and resolved to its id. Unknown names throw, so a
     /// typo'd library name fails provisioning loudly rather than silently granting nothing.
     /// </summary>
     private static string ResolveFolderNames(string seedJson, IReadOnlyDictionary<string, string> libraryIdsByName)
     {
         var seed = JsonNode.Parse(seedJson)!.AsObject();
-        if (seed["folderRoleMapping"] is not JsonArray mappings)
-        {
-            return seedJson;
-        }
+        var mappings = new[] { "folderRoleMapping", "rolePolicies" }
+            .SelectMany(key => (seed[key] as JsonArray)?.OfType<JsonObject>() ?? []);
 
-        foreach (var mapping in mappings.OfType<JsonObject>())
+        foreach (var mapping in mappings)
         {
             if (mapping["folders"] is not JsonArray folders)
             {

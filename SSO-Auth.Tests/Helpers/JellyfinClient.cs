@@ -90,7 +90,10 @@ public sealed class JellyfinClient : IDisposable
   /// <summary>
   /// Sets a user's IsAdministrator flag via the admin API, preserving the rest of their policy.
   /// </summary>
-  public async Task SetAdministratorAsync(Guid userId, bool isAdmin, CancellationToken ct = default)
+  public Task SetAdministratorAsync(Guid userId, bool isAdmin, CancellationToken ct = default) =>
+      UpdatePolicyAsync(userId, policy => policy["IsAdministrator"] = isAdmin, ct);
+
+  private async Task UpdatePolicyAsync(Guid userId, Action<JsonNode> change, CancellationToken ct)
   {
     using var getRequest = new HttpRequestMessage(HttpMethod.Get, $"/Users/{userId}");
     getRequest.Headers.TryAddWithoutValidation("Authorization", $"MediaBrowser Token=\"{Token}\"");
@@ -102,7 +105,7 @@ public sealed class JellyfinClient : IDisposable
     using var doc = JsonDocument.Parse(userBody);
     var policy = JsonNode.Parse(doc.RootElement.GetProperty("Policy").GetRawText())
         ?? throw new InvalidOperationException("User response missing Policy.");
-    policy["IsAdministrator"] = isAdmin;
+    change(policy);
 
     using var postRequest = new HttpRequestMessage(HttpMethod.Post, $"/Users/{userId}/Policy")
     {
@@ -115,7 +118,7 @@ public sealed class JellyfinClient : IDisposable
   }
 
   /// <summary>
-  /// Reads a user's folder access policy (EnableAllFolders + EnabledFolders).
+  /// Reads a user's library access policy (EnableAllFolders, EnabledFolders and AllowedTags).
   /// </summary>
   public async Task<UserFolderPolicy> GetFolderPolicyAsync(Guid userId, CancellationToken ct = default)
   {
@@ -134,9 +137,28 @@ public sealed class JellyfinClient : IDisposable
         .EnumerateArray()
         .Select(e => Guid.Parse(e.GetString() ?? throw new InvalidOperationException("EnabledFolders entry null")))
         .ToArray();
+    var allowedTags = policy.GetProperty("AllowedTags")
+        .EnumerateArray()
+        .Select(e => e.GetString() ?? throw new InvalidOperationException("AllowedTags entry null"))
+        .ToArray();
 
-    return new UserFolderPolicy(enableAllFolders, enabledFolders);
+    return new UserFolderPolicy(enableAllFolders, enabledFolders, allowedTags);
   }
+
+  /// <summary>
+  /// Overwrites a user's library access the way an administrator would in the dashboard,
+  /// preserving the rest of their policy.
+  /// </summary>
+  public Task SetFolderPolicyAsync(Guid userId, UserFolderPolicy access, CancellationToken ct = default) =>
+      UpdatePolicyAsync(
+          userId,
+          policy =>
+          {
+            policy["EnableAllFolders"] = access.EnableAllFolders;
+            policy["EnabledFolders"] = new JsonArray(access.EnabledFolders.Select(id => (JsonNode)id.ToString("N")).ToArray());
+            policy["AllowedTags"] = new JsonArray(access.AllowedTags.Select(tag => (JsonNode)tag).ToArray());
+          },
+          ct);
 
   /// <summary>
   /// Lists Jellyfin's media folders (libraries) as name/id pairs, for translating between
@@ -171,7 +193,10 @@ public sealed class JellyfinClient : IDisposable
 
 public sealed record MediaFolder(Guid Id, string Name);
 
-public sealed record UserFolderPolicy(bool EnableAllFolders, IReadOnlyList<Guid> EnabledFolders);
+public sealed record UserFolderPolicy(
+    bool EnableAllFolders,
+    IReadOnlyList<Guid> EnabledFolders,
+    IReadOnlyList<string> AllowedTags);
 
 public sealed record JellyfinUserSummary(Guid Id, string Name, bool IsAdministrator)
 {

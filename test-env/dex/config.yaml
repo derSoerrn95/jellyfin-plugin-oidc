@@ -17,6 +17,7 @@ staticClients:
       - http://localhost:8096/sso/OID/redirect/dex
       - http://localhost:8096/sso/OID/redirect/dex-folderroles
       - http://localhost:8096/sso/OID/redirect/dex-noauth
+      - http://localhost:8096/sso/OID/redirect/dex-rolepolicies
 
 enablePasswordDB: true
 
@@ -98,3 +99,35 @@ staticPasswords:
     preferredUsername: noauthuser
     userID: 00000000-0000-0000-0000-000000000007
     groups: []
+
+  # Role-policy tests: log into the dex-rolepolicies provider, one account per policy outcome.
+  - email: limiteduser@test.local
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: limiteduser
+    name: Limited User
+    emailVerified: true
+    preferredUsername: limiteduser
+    userID: 00000000-0000-0000-0000-000000000008
+    groups:
+      - jellyfin-limited
+
+  - email: exemptuser@test.local
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: exemptuser
+    name: Exempt User
+    emailVerified: true
+    preferredUsername: exemptuser
+    userID: 00000000-0000-0000-0000-000000000009
+    groups:
+      - jellyfin-limited
+      - jellyfin-exempt
+
+  - email: manualuser@test.local
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: manualuser
+    name: Manual User
+    emailVerified: true
+    preferredUsername: manualuser
+    userID: 00000000-0000-0000-0000-000000000010
+    groups:
+      - jellyfin-users
