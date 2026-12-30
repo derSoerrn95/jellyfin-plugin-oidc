@@ -37,8 +37,11 @@ public sealed class ProviderProvisioner(EnvConfig config)
         Console.Out.WriteLine("[+] Minting an API key ...");
         var apiKey = await EnsureApiKeyAsync(http, token, ct);
 
+        // As a header: Jellyfin 12 no longer accepts the key as an api_key query parameter.
+        http.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", $"MediaBrowser Token=\"{apiKey}\"");
+
         Console.Out.WriteLine("[+] Waiting for SSO plugin routes ...");
-        await WaitForPluginRoutesAsync(http, apiKey, ct);
+        await WaitForPluginRoutesAsync(http, ct);
 
         Console.Out.WriteLine("[+] Resolving library names ...");
         var libraryIdsByName = await GetLibraryIdsByNameAsync(http, token, ct);
@@ -52,16 +55,14 @@ public sealed class ProviderProvisioner(EnvConfig config)
             Console.Out.WriteLine($"[+] Registering provider '{providerName}' from {Path.GetFileName(seedFile)} ...");
             var seedJson = ResolveFolderNames(await File.ReadAllTextAsync(seedFile, ct), libraryIdsByName);
             var addResponse = await http.PostAsync(
-                $"/sso/OID/Add/{providerName}?api_key={Uri.EscapeDataString(apiKey)}",
+                $"/sso/OID/Add/{providerName}",
                 new StringContent(seedJson, Encoding.UTF8, "application/json"),
                 ct);
             addResponse.EnsureSuccessStatusCode();
         }
 
         Console.Out.WriteLine("[+] Verifying provider registration ...");
-        var getResponse = await http.GetAsync(
-            $"/sso/OID/Get?api_key={Uri.EscapeDataString(apiKey)}",
-            ct);
+        var getResponse = await http.GetAsync("/sso/OID/Get", ct);
         getResponse.EnsureSuccessStatusCode();
         var body = await getResponse.Content.ReadAsStringAsync(ct);
 
@@ -155,10 +156,10 @@ public sealed class ProviderProvisioner(EnvConfig config)
     /// /sso/* routes briefly 404. Polls /sso/OID/Get (which requires the just-minted API key) until it
     /// returns 200, treating 404 and 5xx as transient and any other status as a real failure.
     /// </summary>
-    private async Task WaitForPluginRoutesAsync(HttpClient http, string apiKey, CancellationToken ct)
+    private async Task WaitForPluginRoutesAsync(HttpClient http, CancellationToken ct)
     {
         var deadline = DateTime.UtcNow.AddSeconds(config.PluginReadyTimeoutSeconds);
-        var url = $"/sso/OID/Get?api_key={Uri.EscapeDataString(apiKey)}";
+        const string url = "/sso/OID/Get";
         while (DateTime.UtcNow < deadline)
         {
             ct.ThrowIfCancellationRequested();
