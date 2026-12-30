@@ -38,6 +38,17 @@ EnableFolderRoles: false
 FolderRoleMapping: []
 ```
 
+To limit some groups to a few items instead of whole libraries, tag the items in Jellyfin and add a role policy. The first entry that matches one of the user's roles applies, so list the exceptions first:
+
+```yaml
+RolePolicies:
+  - Role: parents
+    EnableAllFolders: true
+  - Role: family
+    Folders: ["<library id>"]
+    AllowedTags: ["family"]
+```
+
 ## Authelia
 
 Authelia is simple to configure, and RBAC is straightforward.

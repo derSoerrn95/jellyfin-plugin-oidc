@@ -185,6 +185,10 @@ public class SSOController : ControllerBase
                 }
             }
 
+            // A role policy is picked by its position in the configuration, not by the order
+            // the provider lists the roles in, so all of them have to be known first.
+            var userRoles = new List<string>();
+
             foreach (var claim in result.User.Claims)
             {
                 // The subject is what the account link is keyed on, so it is captured
@@ -253,6 +257,8 @@ public class SSOController : ControllerBase
                             }
                         }
 
+                        userRoles.AddRange(roles);
+
                         foreach (string role in roles)
                         {
                             // Check if allowed to login based on roles
@@ -297,6 +303,8 @@ public class SSOController : ControllerBase
                     }
                 }
             }
+
+            timedState.RolePolicy = FindRolePolicy(config.RolePolicies, userRoles);
 
             // If the provider doesn't support the preferred username claim, then use the sub claim
             if (!timedState.Valid)
@@ -535,6 +543,7 @@ public class SSOController : ControllerBase
                 config.EnableAuthorization,
                 config.EnableAllFolders,
                 timedState.Folders.ToArray(),
+                timedState.RolePolicy,
                 timedState.EnableLiveTv,
                 timedState.EnableLiveTvManagement,
                 response,
@@ -911,12 +920,13 @@ public class SSOController : ControllerBase
     /// <param name="enableAuthorization">Determines whether RBAC is used for this user.</param>
     /// <param name="enableAllFolders">Determines whether all folders are enabled.</param>
     /// <param name="enabledFolders">Determines which folders should be enabled for this client.</param>
+    /// <param name="rolePolicy">The library access that goes with the user's roles, or null to leave it alone.</param>
     /// <param name="enableLiveTv">Determines whether live TV access is allowed for this user.</param>
     /// <param name="enableLiveTvAdmin">Determines whether live TV can be managed by this user.</param>
     /// <param name="authResponse">The client information to authenticate the user with.</param>
     /// <param name="defaultProvider">The default provider of the user to be set after logging in.</param>
     /// <param name="avatarUrl">The new avatar url for the user.</param>
-    private async Task<AuthenticationResult> Authenticate(Guid userId, bool isAdmin, bool enableAuthorization, bool enableAllFolders, string[] enabledFolders, bool enableLiveTv, bool enableLiveTvAdmin, AuthResponse authResponse, string? defaultProvider, string? avatarUrl)
+    private async Task<AuthenticationResult> Authenticate(Guid userId, bool isAdmin, bool enableAuthorization, bool enableAllFolders, string[] enabledFolders, RolePolicy? rolePolicy, bool enableLiveTv, bool enableLiveTvAdmin, AuthResponse authResponse, string? defaultProvider, string? avatarUrl)
     {
         User? user = _userManager.GetUserById(userId);
 
@@ -937,18 +947,17 @@ public class SSOController : ControllerBase
             policy.EnableAllFolders = enableAllFolders;
             if (!enableAllFolders)
             {
-                // Folder IDs arrive as strings; UserPolicy needs Guids. Parse once, dropping any unparseable entries.
-                var folderGuids = new List<Guid>(enabledFolders.Length);
-                foreach (var folderId in enabledFolders)
-                {
-                    if (Guid.TryParse(folderId, out var folderGuid))
-                    {
-                        folderGuids.Add(folderGuid);
-                    }
-                }
-
-                policy.EnabledFolders = folderGuids.ToArray();
+                policy.EnabledFolders = ParseFolderIds(enabledFolders);
             }
+        }
+
+        // Written in the same save as the folders, so a restricted user never has the library
+        // without the tag filter that goes with it.
+        if (rolePolicy is not null)
+        {
+            policy.EnableAllFolders = rolePolicy.EnableAllFolders;
+            policy.EnabledFolders = ParseFolderIds(rolePolicy.Folders);
+            policy.AllowedTags = rolePolicy.AllowedTags?.ToArray() ?? Array.Empty<string>();
         }
 
         policy.EnableLiveTvAccess = enableLiveTv;
@@ -1059,6 +1068,32 @@ public class SSOController : ControllerBase
     private bool IsNewPathRequest()
     {
         return Request.Path.Value?.Contains("/start/", StringComparison.InvariantCultureIgnoreCase) == true;
+    }
+
+    /// <summary>
+    /// Picks the first configured policy whose role the user holds.
+    /// </summary>
+    private static RolePolicy? FindRolePolicy(List<RolePolicy>? policies, List<string> userRoles)
+    {
+        return policies?.FirstOrDefault(policy =>
+            !string.IsNullOrWhiteSpace(policy.Role) && userRoles.Contains(policy.Role.Trim(), StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// Folder IDs arrive as strings; UserPolicy needs Guids. Unparseable entries grant nothing.
+    /// </summary>
+    private static Guid[] ParseFolderIds(IEnumerable<string>? folderIds)
+    {
+        var folderGuids = new List<Guid>();
+        foreach (var folderId in folderIds ?? Enumerable.Empty<string>())
+        {
+            if (Guid.TryParse(folderId, out var folderGuid))
+            {
+                folderGuids.Add(folderGuid);
+            }
+        }
+
+        return folderGuids.ToArray();
     }
 
     private static bool ContainsRole(string[]? configuredRoles, string role)
@@ -1281,6 +1316,11 @@ public class TimedAuthorizeState
     /// Gets or sets the folders the user is allowed access to.
     /// </summary>
     public List<string> Folders { get; set; } = new List<string>();
+
+    /// <summary>
+    /// Gets or sets the library access that goes with the user's roles, if any is configured.
+    /// </summary>
+    public RolePolicy? RolePolicy { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the user is allowed to view live TV.

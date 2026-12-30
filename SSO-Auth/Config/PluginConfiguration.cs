@@ -126,6 +126,18 @@ public class OidConfig
     public List<FolderRoleMap>? FolderRoleMapping { get; set; }
 
     /// <summary>
+    /// Gets or sets the library access that is written for users holding a given role.
+    /// </summary>
+    /// <remarks>
+    /// Ordered: the first entry whose role the user holds decides, on every login and
+    /// regardless of <see cref="EnableAuthorization"/>. Users matching no entry are left as
+    /// they are, so accounts managed by hand can coexist with accounts managed by role.
+    /// </remarks>
+    [XmlArray("RolePolicies")]
+    [XmlArrayItem(typeof(RolePolicy), ElementName = "RolePolicy")]
+    public List<RolePolicy>? RolePolicies { get; set; }
+
+    /// <summary>
     /// Gets or sets the claim to check roles against. Separated by "."s.
     /// </summary>
     public string? RoleClaim { get; set; }
@@ -222,6 +234,33 @@ public class OidConfig
     /// Gets or sets a value indicating whether the UserInfo endpoint is used to get profile data.
     /// </summary>
     public bool DoNotLoadProfile { get; set; }
+}
+
+/// <summary>
+/// The library access written for users holding a role.
+/// </summary>
+public class RolePolicy
+{
+    /// <summary>
+    /// Gets or sets the role this policy applies to.
+    /// </summary>
+    public string? Role { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether all folders are allowed.
+    /// </summary>
+    public bool EnableAllFolders { get; set; }
+
+    /// <summary>
+    /// Gets or sets the folders that are allowed when not all of them are.
+    /// </summary>
+    public List<string>? Folders { get; set; }
+
+    /// <summary>
+    /// Gets or sets the tags an item must carry at least one of to be visible.
+    /// Empty means no restriction by tag.
+    /// </summary>
+    public List<string>? AllowedTags { get; set; }
 }
 
 /// <summary>

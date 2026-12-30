@@ -382,6 +382,27 @@
                   </div>
                 </div>
 
+                <div class="inputContainer">
+                  <label
+                    class="inputLabel inputLabelUnfocused"
+                    for="RolePolicies"
+                    >Role Policies:</label
+                  >
+                  <textarea
+                    is="emby-textarea"
+                    id="RolePolicies"
+                    class="sso-json emby-textarea"
+                    placeholder='[{"Role": "kids", "Folders": ["<library id>"], "AllowedTags": ["kids"]}]'
+                  ></textarea>
+                  <div class="fieldDescription">
+                    JSON list of libraries and allowed tags per role. The first
+                    entry whose role (given by <strong>"Role Claim"</strong>)
+                    the user has is written on every login, even if
+                    authorization by the plugin is disabled. Users without a
+                    matching role are left as they are.
+                  </div>
+                </div>
+
                 <div
                   class="checkboxContainer checkboxContainer-withDescription"
                 >
